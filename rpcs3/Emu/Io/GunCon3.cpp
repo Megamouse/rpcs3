@@ -95,9 +95,9 @@ struct GunCon3_data
 };
 #pragma pack(pop)
 
-static void guncon3_encode(const GunCon3_data* gc, u8* data, const u8* key)
+static void guncon3_encode(const GunCon3_data& gc, std::span<u8> data, const std::array<u8, 8>& key)
 {
-	std::memcpy(data, gc, sizeof(GunCon3_data));
+	write_to_ptr(data, gc);
 
 	u8 key_offset = ((((key[1] ^ key[2]) - key[3] - key[4]) ^ key[5]) + key[6] - key[7]) ^ data[14];
 	u8 key_index = 0;
@@ -199,14 +199,14 @@ usb_device_guncon3::~usb_device_guncon3()
 	}
 }
 
-void usb_device_guncon3::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_guncon3::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	transfer->expected_time   = get_timestamp() + 100;
 
-	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 }
 
 extern bool is_input_allowed();
@@ -286,48 +286,48 @@ bool usb_device_guncon3::handle_wiimote(GunCon3_data& gc)
 	return true;
 }
 
-void usb_device_guncon3::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_guncon3::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	transfer->expected_time = get_timestamp() + 4000;
 
 	if ((endpoint & 0x80) == LIBUSB_ENDPOINT_OUT)
 	{
-		std::memcpy(m_key.data(), buf, std::min<usz>(buf_size, m_key.size()));
+		std::memcpy(m_key.data(), buf.data(), std::min<usz>(buf.size(), m_key.size()));
 		return;
 	}
 	// else ENDPOINT_IN
 
-	ensure(buf_size >= sizeof(GunCon3_data));
+	ensure(buf.size() >= sizeof(GunCon3_data));
 
 	GunCon3_data gc{};
 	gc.stick_ax = gc.stick_ay = gc.stick_bx = gc.stick_by = 0x7f;
 
 	if (!is_input_allowed())
 	{
-		guncon3_encode(&gc, buf, m_key.data());
+		guncon3_encode(gc, buf, m_key);
 		return;
 	}
 
 	if (handle_wiimote(gc))
 	{
-		guncon3_encode(&gc, buf, m_key.data());
+		guncon3_encode(gc, buf, m_key);
 		return;
 	}
 
 	if (g_cfg.io.mouse == mouse_handler::null)
 	{
 		guncon3_log.warning("GunCon3 requires a Mouse Handler enabled");
-		guncon3_encode(&gc, buf, m_key.data());
+		guncon3_encode(gc, buf, m_key);
 		return;
 	}
 
 	if (m_controller_index >= g_cfg_guncon3.players.size())
 	{
 		guncon3_log.warning("GunCon3 controllers are only supported for Player1 to Player%d", g_cfg_guncon3.players.size());
-		guncon3_encode(&gc, buf, m_key.data());
+		guncon3_encode(gc, buf, m_key);
 		return;
 	}
 
@@ -377,7 +377,7 @@ void usb_device_guncon3::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint,
 		const usz mouse_index = g_cfg.io.mouse == mouse_handler::basic ? 0 : m_controller_index;
 		if (mouse_index >= mouse_handler.GetMice().size())
 		{
-			guncon3_encode(&gc, buf, m_key.data());
+			guncon3_encode(gc, buf, m_key);
 			return;
 		}
 
@@ -389,5 +389,5 @@ void usb_device_guncon3::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint,
 		gc.gun_y = static_cast<s32>(mouse_data.y_pos * -USHRT_MAX) + SHRT_MAX;
 	}
 
-	guncon3_encode(&gc, buf, m_key.data());
+	guncon3_encode(gc, buf, m_key);
 }

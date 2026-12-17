@@ -116,7 +116,7 @@ static const std::array<u8, 40> enabled_response = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x21, 0x26, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00};
 
-void usb_device_rb3_midi_guitar::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_rb3_midi_guitar::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 
@@ -125,9 +125,9 @@ void usb_device_rb3_midi_guitar::control_transfer(u8 bmRequestType, u8 bRequest,
 	// wants to enable midi data or disable it
 	if (bmRequestType == 0x21 && bRequest == 0x9 && wLength == 40)
 	{
-		if (buf_size < 3)
+		if (buf.size() < 3)
 		{
-			rb3_midi_guitar_log.warning("buffer size < 3, bailing out early (buf_size=0x%x)", buf_size);
+			rb3_midi_guitar_log.warning("buffer size < 3, bailing out early (buf_size=0x%x)", buf.size());
 			return;
 		}
 
@@ -151,19 +151,19 @@ void usb_device_rb3_midi_guitar::control_transfer(u8 bmRequestType, u8 bRequest,
 	// the game expects some sort of response to the configuration packet
 	else if (bmRequestType == 0xa1 && bRequest == 0x1)
 	{
-		transfer->expected_count = buf_size;
+		transfer->expected_count = ::narrow<u32>(buf.size());
 		if (buttons_enabled)
 		{
 			const usz remaining_bytes = enabled_response.size() - response_pos;
-			const usz copied_bytes = std::min<usz>(remaining_bytes, buf_size);
-			memcpy(buf, &enabled_response[response_pos], copied_bytes);
+			const usz copied_bytes = std::min<usz>(remaining_bytes, buf.size());
+			memcpy(buf.data(), &enabled_response[response_pos], copied_bytes);
 			response_pos += copied_bytes;
 		}
 		else
 		{
 			const usz remaining_bytes = disabled_response.size() - response_pos;
-			const usz copied_bytes = std::min<usz>(remaining_bytes, buf_size);
-			memcpy(buf, &disabled_response[response_pos], copied_bytes);
+			const usz copied_bytes = std::min<usz>(remaining_bytes, buf.size());
+			memcpy(buf.data(), &disabled_response[response_pos], copied_bytes);
 			response_pos += copied_bytes;
 		}
 	}
@@ -174,19 +174,18 @@ void usb_device_rb3_midi_guitar::control_transfer(u8 bmRequestType, u8 bRequest,
 	}
 	else
 	{
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 	}
 }
 
-void usb_device_rb3_midi_guitar::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_rb3_midi_guitar::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	// the real device takes 8ms to send a response, but there is
 	// no reason we can't make it faster
 	transfer->expected_time = get_timestamp() + 1'000;
-
 
 	// default input state
 	const std::array<u8, 27> bytes = {
@@ -195,13 +194,13 @@ void usb_device_rb3_midi_guitar::interrupt_transfer(u32 buf_size, u8* buf, u32 /
 		0x40, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00};
 
-	if (buf_size < bytes.size())
+	if (buf.size() < bytes.size())
 	{
-		rb3_midi_guitar_log.warning("buffer size < %x, bailing out early (buf_size=0x%x)", bytes.size(), buf_size);
+		rb3_midi_guitar_log.warning("buffer size < %x, bailing out early (buf_size=0x%x)", bytes.size(), buf.size());
 		return;
 	}
 
-	memcpy(buf, bytes.data(), bytes.size());
+	std::memcpy(buf.data(), bytes.data(), bytes.size());
 
 	while (true)
 	{
@@ -221,19 +220,19 @@ void usb_device_rb3_midi_guitar::interrupt_transfer(u32 buf_size, u8* buf, u32 /
 			break;
 		}
 
-		parse_midi_message(midi_msg, size);
+		parse_midi_message(std::span(midi_msg, size));
 	}
 
 	write_state(buf);
 }
 
-void usb_device_rb3_midi_guitar::parse_midi_message(u8* msg, usz size)
+void usb_device_rb3_midi_guitar::parse_midi_message(std::span<const u8> msg)
 {
 	// this is not emulated correctly but the game doesn't seem to care
 	button_state.count++;
 
 	// read frets
-	if (size == 8 && msg[0] == 0xF0 && msg[4] == 0x01)
+	if (msg.size() == 8 && msg[0] == 0xF0 && msg[4] == 0x01)
 	{
 		switch (msg[5])
 		{
@@ -262,22 +261,22 @@ void usb_device_rb3_midi_guitar::parse_midi_message(u8* msg, usz size)
 	}
 
 	// read strings
-	if (size == 8 && msg[0] == 0xF0 && msg[4] == 0x05)
+	if (msg.size() == 8 && msg[0] == 0xF0 && msg[4] == 0x05)
 	{
-        // if the velocity remains the same, the game does not know that you've just played a string
-        u8& velocity = ::at32(button_state.string_velocities, msg[5] - 1);
-        if (msg[6] != 0 && msg[6] == velocity)
-        {
-		    velocity = msg[6] ^ 1;  // to be sure to change the velocity
-        }
-        else
-        {
-		    velocity = msg[6];
-        }
+		// if the velocity remains the same, the game does not know that you've just played a string
+		u8& velocity = ::at32(button_state.string_velocities, msg[5] - 1);
+		if (msg[6] != 0 && msg[6] == velocity)
+		{
+			velocity = msg[6] ^ 1; // to be sure to change the velocity
+		}
+		else
+		{
+			velocity = msg[6];
+		}
 	}
 
 	// read buttons
-	if (size == 10 && msg[0] == 0xF0 && msg[4] == 0x08)
+	if (msg.size() == 10 && msg[0] == 0xF0 && msg[4] == 0x08)
 	{
 		button_state.dpad = msg[7] & 0x0f;
 
@@ -292,13 +291,13 @@ void usb_device_rb3_midi_guitar::parse_midi_message(u8* msg, usz size)
 	}
 
 	// sustain pedal
-	if (size == 3 && msg[0] == 0xB0 && msg[1] == 0x40)
+	if (msg.size() == 3 && msg[0] == 0xB0 && msg[1] == 0x40)
 	{
 		button_state.sustain_pedal = msg[2] >= 40;
 	}
 }
 
-void usb_device_rb3_midi_guitar::write_state(u8* buf)
+void usb_device_rb3_midi_guitar::write_state(std::span<u8> buf)
 {
 	// encode frets
 	buf[8] |= (button_state.frets[0] & 0b11111) << 2;
@@ -357,7 +356,7 @@ void usb_device_rb3_midi_guitar::write_state(u8* buf)
 		// enable the solo bit for frets >= 13
 		if (i >= 13)
 		{
-				buf[8] |= 0b1000'0000;
+			buf[8] |= 0b1000'0000;
 		}
 	}
 

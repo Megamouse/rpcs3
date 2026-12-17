@@ -624,7 +624,7 @@ skylander_creator_dialog::skylander_creator_dialog(QWidget* parent)
 		write_to_ptr<le_t<u16>>(buf, 0x10, sky_id);
 		write_to_ptr<le_t<u16>>(buf, 0x1C, sky_var);
 		// Set checksum
-		write_to_ptr<le_t<u16>>(buf, 0x1E, skylander_crc16(0xFFFF, buf.data(), 0x1E));
+		write_to_ptr<le_t<u16>>(buf, 0x1E, skylander_crc16(0xFFFF, buf, 0x1E));
 
 		sky_file.write(buf.data(), buf.size());
 		sky_file.close();

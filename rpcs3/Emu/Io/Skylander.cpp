@@ -6,8 +6,10 @@ LOG_CHANNEL(skylander_log, "skylander");
 
 sky_portal g_skyportal;
 
-u16 skylander_crc16(u16 init_value, const u8* buffer, u32 size)
+u16 skylander_crc16(u16 init_value, std::span<const u8> buffer, usz size)
 {
+	ensure(buffer.size() >= size);
+
 	constexpr unsigned short CRC_CCITT_TABLE[256] = {
 	    0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50A5, 0x60C6, 0x70E7, 0x8108, 0x9129, 0xA14A, 0xB16B, 0xC18C, 0xD1AD, 0xE1CE, 0xF1EF, 0x1231, 0x0210, 0x3273,
 	    0x2252, 0x52B5, 0x4294, 0x72F7, 0x62D6, 0x9339, 0x8318, 0xB37B, 0xA35A, 0xD3BD, 0xC39C, 0xF3FF, 0xE3DE, 0x2462, 0x3443, 0x0420, 0x1401, 0x64E6, 0x74C7, 0x44A4, 0x5485, 0xA56A, 0xB54B, 0x8528,
@@ -23,7 +25,7 @@ u16 skylander_crc16(u16 init_value, const u8* buffer, u32 size)
 
 	u16 crc = init_value;
 
-	for (u32 i = 0; i < size; i++)
+	for (usz i = 0; i < size; i++)
 	{
 		const u16 tmp = (crc >> 8) ^ buffer[i];
 		crc = (crc << 8) ^ CRC_CCITT_TABLE[tmp];
@@ -95,7 +97,7 @@ void sky_portal::set_leds(u8 r, u8 g, u8 b)
 	this->b = b;
 }
 
-void sky_portal::get_status(u8* reply_buf)
+void sky_portal::get_status(std::span<u8> reply_buf)
 {
 	std::lock_guard lock(sky_mutex);
 
@@ -115,14 +117,14 @@ void sky_portal::get_status(u8* reply_buf)
 		status |= s.status;
 	}
 
-	std::memset(reply_buf, 0, 0x20);
+	std::memset(reply_buf.data(), 0, 0x20);
 	reply_buf[0] = 0x53;
-	write_to_ptr_unsafe<le_t<u16>>(reply_buf, 1, status);
+	write_to_ptr<le_t<u16>>(reply_buf, 1, status);
 	reply_buf[5] = interrupt_counter++;
 	reply_buf[6] = 0x01;
 }
 
-void sky_portal::query_block(u8 sky_num, u8 block, u8* reply_buf)
+void sky_portal::query_block(u8 sky_num, u8 block, std::span<u8> reply_buf)
 {
 	std::lock_guard lock(sky_mutex);
 
@@ -133,7 +135,7 @@ void sky_portal::query_block(u8 sky_num, u8 block, u8* reply_buf)
 	if (thesky.status & 1)
 	{
 		reply_buf[1] = (0x10 | sky_num);
-		memcpy(reply_buf + 3, thesky.data.data() + (16 * block), 16);
+		std::memcpy(reply_buf.data() + 3, thesky.data.data() + (16 * block), 16);
 	}
 	else
 	{
@@ -141,7 +143,7 @@ void sky_portal::query_block(u8 sky_num, u8 block, u8* reply_buf)
 	}
 }
 
-void sky_portal::write_block(u8 sky_num, u8 block, const u8* to_write_buf, u8* reply_buf)
+void sky_portal::write_block(u8 sky_num, u8 block, std::span<const u8> to_write_buf, std::span<u8> reply_buf)
 {
 	std::lock_guard lock(sky_mutex);
 
@@ -153,7 +155,7 @@ void sky_portal::write_block(u8 sky_num, u8 block, const u8* to_write_buf, u8* r
 	if (thesky.status & 1)
 	{
 		reply_buf[1] = (0x10 | sky_num);
-		memcpy(thesky.data.data() + (block * 16), to_write_buf, 16);
+		std::memcpy(thesky.data.data() + (block * 16), to_write_buf.data(), 16);
 		thesky.save();
 	}
 	else
@@ -269,7 +271,7 @@ u16 usb_device_skylander::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 
@@ -281,7 +283,7 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 		switch (bRequest)
 		{
 		case 0x09:
-			transfer->expected_count  = buf_size;
+			transfer->expected_count  = ::narrow<u32>(buf.size());
 			transfer->expected_result = HC_CC_NOERR;
 			// 100 usec, control transfers are very fast
 			transfer->expected_time = get_timestamp() + 100;
@@ -293,7 +295,7 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 			case 'A':
 			{
 				// Activate command
-				ensure(buf_size == 2 || buf_size == 32);
+				ensure(buf.size() == 2 || buf.size() == 32);
 				q_result = {0x41, buf[1], 0xFF, 0x77, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 				    0x00, 0x00};
 				q_queries.push(q_result);
@@ -303,14 +305,14 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 			case 'C':
 			{
 				// Set LEDs colour
-				ensure(buf_size == 4 || buf_size == 32);
+				ensure(buf.size() == 4 || buf.size() == 32);
 				g_skyportal.set_leds(buf[1], buf[2], buf[3]);
 				break;
 			}
 			case 'J':
 			{
 				// Sync status from game?
-				ensure(buf_size == 7);
+				ensure(buf.size() == 7);
 				q_result[0] = 0x4A;
 				q_queries.push(q_result);
 				break;
@@ -318,7 +320,7 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 			case 'L':
 			{
 				// Trap Team Portal Side Lights
-				ensure(buf_size == 5);
+				ensure(buf.size() == 5);
 				// TODO Proper Light side structs
 				break;
 			}
@@ -327,7 +329,7 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 				// Audio Firmware version
 				// Return version of 0 to prevent attempts to
 				// play audio on the portal
-				ensure(buf_size == 2);
+				ensure(buf.size() == 2);
 				q_result = {0x4D, buf[1], 0x00, 0x19};
 				q_queries.push(q_result);
 				break;
@@ -335,21 +337,21 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 			case 'Q':
 			{
 				// Queries a block
-				ensure(buf_size == 3 || buf_size == 32);
+				ensure(buf.size() == 3 || buf.size() == 32);
 
 				const u8 sky_num = buf[1] & 0xF;
 				ensure(sky_num < 8);
 				const u8 block = buf[2];
 				ensure(block < 0x40);
 
-				g_skyportal.query_block(sky_num, block, q_result.data());
+				g_skyportal.query_block(sky_num, block, q_result);
 				q_queries.push(q_result);
 				break;
 			}
 			case 'R':
 			{
 				// Shutdowns the portal
-				ensure(buf_size == 2 || buf_size == 32);
+				ensure(buf.size() == 2 || buf.size() == 32);
 				q_result = {
 				    0x52, 0x02, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 				q_queries.push(q_result);
@@ -359,31 +361,31 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 			case 'S':
 			{
 				// ?
-				ensure(buf_size == 1 || buf_size == 32);
+				ensure(buf.size() == 1 || buf.size() == 32);
 				break;
 			}
 			case 'V':
 			{
 				// ?
-				ensure(buf_size == 4);
+				ensure(buf.size() == 4);
 				break;
 			}
 			case 'W':
 			{
 				// Writes a block
-				ensure(buf_size == 19 || buf_size == 32);
+				ensure(buf.size() == 19 || buf.size() == 32);
 
 				const u8 sky_num = buf[1] & 0xF;
 				ensure(sky_num < 8);
 				const u8 block = buf[2];
 				ensure(block < 0x40);
 
-				g_skyportal.write_block(sky_num, block, &buf[3], q_result.data());
+				g_skyportal.write_block(sky_num, block, std::span(buf.cbegin() + 3, buf.cend()), q_result);
 				q_queries.push(q_result);
 				break;
 			}
 			default:
-				skylander_log.error("Unhandled Query: buf_size=0x%02X, Type=0x%02X, bRequest=0x%02X, bmRequestType=0x%02X", buf_size, (buf_size > 0) ? buf[0] : -1, bRequest, bmRequestType);
+				skylander_log.error("Unhandled Query: buf_size=0x%02X, Type=0x%02X, bRequest=0x%02X, bmRequestType=0x%02X", buf.size(), buf.empty() ? -1 : buf[0], bRequest, bmRequestType);
 				break;
 			}
 			break;
@@ -391,17 +393,17 @@ void usb_device_skylander::control_transfer(u8 bmRequestType, u8 bRequest, u16 w
 		break;
 	default:
 		// Follow to default emulated handler
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 		break;
 	}
 }
 
-void usb_device_skylander::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_skylander::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
-	ensure(buf_size == 0x20);
+	ensure(buf.size() == 0x20);
 
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = static_cast<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 
 	if (endpoint == 0x02)
@@ -416,7 +418,7 @@ void usb_device_skylander::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoin
 		transfer->expected_time = get_timestamp() + 22000;
 		if (!q_queries.empty())
 		{
-			memcpy(buf, q_queries.front().data(), 0x20);
+			std::memcpy(buf.data(), q_queries.front().data(), 0x20);
 			q_queries.pop();
 		}
 		else

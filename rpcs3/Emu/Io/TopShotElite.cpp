@@ -175,10 +175,10 @@ usb_device_topshotelite::~usb_device_topshotelite()
 {
 }
 
-void usb_device_topshotelite::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_topshotelite::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	transfer->expected_time   = get_timestamp() + 100;
 
@@ -188,7 +188,7 @@ void usb_device_topshotelite::control_transfer(u8 bmRequestType, u8 bRequest, u1
 		switch (bRequest)
 		{
 		case 0x09: // SET_REPORT
-			ensure(buf_size >= 8);
+			ensure(buf.size() >= 8);
 			switch (buf[0])
 			{
 			case 0x01:
@@ -212,38 +212,38 @@ void usb_device_topshotelite::control_transfer(u8 bmRequestType, u8 bRequest, u1
 		}
 		break;
 	default:
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 		break;
 	}
 }
 
 extern bool is_input_allowed();
 
-static void set_sensor_pos(TopShotElite_data* ts, s32 led_lx, s32 led_ly, s32 led_rx, s32 led_ry, s32 detect_l, s32 detect_r)
+static void set_sensor_pos(TopShotElite_data& ts, s32 led_lx, s32 led_ly, s32 led_rx, s32 led_ry, s32 detect_l, s32 detect_r)
 {
-	ts->led_lx_hi = led_lx >> 2;
-	ts->led_lx_lo = led_lx & 0x3;
-	ts->led_ly_hi = led_ly >> 4;
-	ts->led_ly_lo = led_ly & 0xf;
+	ts.led_lx_hi = led_lx >> 2;
+	ts.led_lx_lo = led_lx & 0x3;
+	ts.led_ly_hi = led_ly >> 4;
+	ts.led_ly_lo = led_ly & 0xf;
 
-	ts->led_rx_hi = led_rx >> 2;
-	ts->led_rx_lo = led_rx & 0x3;
-	ts->led_ry_hi = led_ry >> 4;
-	ts->led_ry_lo = led_ry & 0xf;
+	ts.led_rx_hi = led_rx >> 2;
+	ts.led_rx_lo = led_rx & 0x3;
+	ts.led_ry_hi = led_ry >> 4;
+	ts.led_ry_lo = led_ry & 0xf;
 
-	ts->detect_l = detect_l;
-	ts->detect_r = detect_r;
+	ts.detect_l = detect_l;
+	ts.detect_r = detect_r;
 }
 
-static void prepare_data(const TopShotElite_data* ts, u8* data)
+static void prepare_data(const TopShotElite_data& ts, std::span<u8> data)
 {
-	std::memcpy(data, ts, sizeof(TopShotElite_data));
-	topshotelite_log.trace("interrupt_transfer: %s", fmt::buf_to_hexstring(data, sizeof(TopShotElite_data)));
+	write_to_ptr(data, ts);
+	topshotelite_log.trace("interrupt_transfer: %s", fmt::buf_to_hexstring(data.data(), sizeof(TopShotElite_data)));
 }
 
-void usb_device_topshotelite::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_topshotelite::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
-	ensure(buf_size >= sizeof(TopShotElite_data));
+	ensure(buf.size() >= sizeof(TopShotElite_data));
 
 	transfer->fake = true;
 	transfer->expected_count = sizeof(TopShotElite_data);
@@ -255,27 +255,27 @@ void usb_device_topshotelite::interrupt_transfer(u32 buf_size, u8* buf, u32 /*en
 	ts.stick_lx = ts.stick_ly = ts.stick_rx = ts.stick_ry = 0x7f;
 	if (m_mode)
 	{
-		set_sensor_pos(&ts, 0x3ff, 0x3ff, 0x3ff, 0x3ff, 0xf, 0xf);
+		set_sensor_pos(ts, 0x3ff, 0x3ff, 0x3ff, 0x3ff, 0xf, 0xf);
 	}
 	ts.unk[0] = ts.unk[1] = ts.unk[2] = ts.unk[3] = 0x0200;
 
 	if (!is_input_allowed())
 	{
-		prepare_data(&ts, buf);
+		prepare_data(ts, buf);
 		return;
 	}
 
 	if (g_cfg.io.mouse == mouse_handler::null)
 	{
 		topshotelite_log.warning("Top Shot Elite requires a Mouse Handler enabled");
-		prepare_data(&ts, buf);
+		prepare_data(ts, buf);
 		return;
 	}
 
 	if (m_controller_index >= g_cfg_topshotelite.players.size())
 	{
 		topshotelite_log.warning("Top Shot Elite controllers are only supported for Player1 to Player%d", g_cfg_topshotelite.players.size());
-		prepare_data(&ts, buf);
+		prepare_data(ts, buf);
 		return;
 	}
 
@@ -353,7 +353,7 @@ void usb_device_topshotelite::interrupt_transfer(u32 buf_size, u8* buf, u32 /*en
 		const usz mouse_index = g_cfg.io.mouse == mouse_handler::basic ? 0 : m_controller_index;
 		if (mouse_index >= mouse_handler.GetMice().size())
 		{
-			prepare_data(&ts, buf);
+			prepare_data(ts, buf);
 			return;
 		}
 
@@ -383,12 +383,12 @@ void usb_device_topshotelite::interrupt_transfer(u32 buf_size, u8* buf, u32 /*en
 			detect_r = 0xf;
 		}
 
-		set_sensor_pos(&ts, led_lx, led_ly, led_rx, led_ry, detect_l, detect_r);
+		set_sensor_pos(ts, led_lx, led_ly, led_rx, led_ry, detect_l, detect_r);
 
 		#if TSE_CALIB_LOG
 			topshotelite_log.error("L: %d x %d, R: %d x %d", led_lx + TSE_CALIB_DIST, led_ly, led_rx - TSE_CALIB_DIST, led_ry);
 		#endif
 	}
 
-	prepare_data(&ts, buf);
+	prepare_data(ts, buf);
 }

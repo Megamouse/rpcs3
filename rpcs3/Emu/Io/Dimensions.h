@@ -22,12 +22,12 @@ class dimensions_toypad
 {
 public:
 	static void get_blank_response(u8 type, u8 sequence, std::array<u8, 32>& reply_buf);
-	void generate_random_number(const u8* buf, u8 sequence, std::array<u8, 32>& reply_buf);
+	void generate_random_number(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf);
 	void initialize_rng(u32 seed);
-	void get_challenge_response(const u8* buf, u8 sequence, std::array<u8, 32>& reply_buf);
+	void get_challenge_response(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf);
 	void query_block(u8 index, u8 page, std::array<u8, 32>& reply_buf, u8 sequence);
-	void write_block(u8 index, u8 page, const u8* to_write_buf, std::array<u8, 32>& reply_buf, u8 sequence);
-	void get_model(const u8* buf, u8 sequence, std::array<u8, 32>& reply_buf);
+	void write_block(u8 index, u8 page, std::span<const u8> to_write_buf, std::array<u8, 32>& reply_buf, u8 sequence);
+	void get_model(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf);
 	std::optional<std::array<u8, 32>> pop_added_removed_response();
 
 	bool remove_figure(u8 pad, u8 index, bool full_remove, bool lock);
@@ -42,10 +42,10 @@ protected:
 	std::array<dimensions_figure, dimensions_figure_count> m_figures{};
 
 private:
-	static void random_uid(u8* uid_buffer);
+	static void random_uid(std::span<u8> uid_buffer);
 	static u8 generate_checksum(const std::array<u8, 32>& data, u32 num_of_bytes);
-	static std::array<u8, 8> decrypt(const u8* buf, std::optional<std::array<u8, 16>> key);
-	static std::array<u8, 8> encrypt(const u8* buf, std::optional<std::array<u8, 16>> key);
+	static std::array<u8, 8> decrypt(std::span<const u8> buf, std::optional<std::array<u8, 16>> key);
+	static std::array<u8, 8> encrypt(std::span<const u8> buf, std::optional<std::array<u8, 16>> key);
 	static std::array<u8, 16> generate_figure_key(const std::array<u8, 0x2D * 0x04>& buf);
 	static u32 scramble(const std::array<u8, 7>& uid, u8 count);
 	static std::array<u8, 4> pwd_generate(const std::array<u8, 7>& uid);
@@ -74,8 +74,8 @@ public:
 	static std::shared_ptr<usb_device> make_instance(u32 controller_index, const std::array<u8, 7>& location);
 	static u16 get_num_emu_devices();
 
-	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer) override;
-	void interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer) override;
+	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer) override;
+	void interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer) override;
 
 protected:
 	std::queue<std::array<u8, 32>> m_queries;

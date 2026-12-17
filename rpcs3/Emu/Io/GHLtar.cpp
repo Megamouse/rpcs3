@@ -63,7 +63,7 @@ u16 usb_device_ghltar::get_num_emu_devices()
 	return static_cast<u16>(g_cfg.io.ghltar.get());
 }
 
-void usb_device_ghltar::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_ghltar::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 
@@ -77,30 +77,30 @@ void usb_device_ghltar::control_transfer(u8 bmRequestType, u8 bRequest, u16 wVal
 				// Do nothing here - not sure what it should do.
 				break;
 			default:
-				ghltar_log.error("Unhandled Query: buf_size=0x%02X, Type=0x%02X, bRequest=0x%02X, bmRequestType=0x%02X", buf_size, (buf_size > 0) ? buf[0] : -1, bRequest, bmRequestType);
+				ghltar_log.error("Unhandled Query: buf_size=0x%02X, Type=0x%02X, bRequest=0x%02X, bmRequestType=0x%02X", buf.size(), buf.empty() ? -1 : buf[0], bRequest, bmRequestType);
 				break;
 			}
 			break;
 		default:
-			usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+			usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 			break;
 	}
 }
 
 extern bool is_input_allowed();
 
-void usb_device_ghltar::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_ghltar::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
-	ensure(buf_size >= 27);
+	ensure(buf.size() >= 27);
 
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = static_cast<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	// Interrupt transfers are slow(6ms, TODO accurate measurement)
 	// But make the emulated guitar reply in 1ms for better input behavior
 	transfer->expected_time = get_timestamp() + 1'000;
 
-	memset(buf, 0, buf_size);
+	std::memset(buf.data(), 0, buf.size());
 
 	buf[0] = 0x00; // Frets
 	// FRET HEXMASK:

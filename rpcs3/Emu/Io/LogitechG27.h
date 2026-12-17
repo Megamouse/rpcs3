@@ -114,19 +114,19 @@ public:
 	static std::shared_ptr<usb_device> make_instance(u32 controller_index, const std::array<u8, 7>& location);
 	static u16 get_num_emu_devices();
 
-	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer) override;
-	void interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer) override;
+	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer) override;
+	void interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer) override;
 	bool open_device() override;
 	bool is_attachable() const override;
 
 private:
 	void sdl_refresh();
 	void set_personality(logitech_personality personality, bool reconnect = false);
-	void transfer_dfex(u32 buf_size, u8* buf, UsbTransfer* transfer) const;
-	void transfer_dfp(u32 buf_size, u8* buf, UsbTransfer* transfer) const;
-	void transfer_dfgt(u32 buf_size, u8* buf, UsbTransfer* transfer) const;
-	void transfer_g25(u32 buf_size, u8* buf, UsbTransfer* transfer) const;
-	void transfer_g27(u32 buf_size, u8* buf, UsbTransfer* transfer) const;
+	void transfer_dfex(std::span<u8> buf, UsbTransfer* transfer) const;
+	void transfer_dfp(std::span<u8> buf, UsbTransfer* transfer) const;
+	void transfer_dfgt(std::span<u8> buf, UsbTransfer* transfer) const;
+	void transfer_g25(std::span<u8> buf, UsbTransfer* transfer) const;
+	void transfer_g27(std::span<u8> buf, UsbTransfer* transfer) const;
 	SDL_HapticDirection make_steering_direction() const;
 
 	u32 m_controller_index = 0;

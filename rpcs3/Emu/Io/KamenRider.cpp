@@ -74,7 +74,7 @@ void rider_gate::get_list_tags(std::array<u8, 64>& reply_buf, u8 command, u8 seq
 	reply_buf[index] = generate_checksum(reply_buf, index);
 }
 
-void rider_gate::query_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, const u8* uid, u8 sector, u8 block)
+void rider_gate::query_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, std::span<const u8> uid, u8 sector, u8 block)
 {
 	std::lock_guard lock(kamen_mutex);
 
@@ -93,7 +93,7 @@ void rider_gate::query_block(std::array<u8, 64>& reply_buf, u8 command, u8 seque
 	reply_buf[21] = generate_checksum(reply_buf, 21);
 }
 
-void rider_gate::write_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, const u8* uid, u8 sector, u8 block, const u8* to_write_buf)
+void rider_gate::write_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, std::span<const u8> uid, u8 sector, u8 block, std::span<const u8> to_write_buf)
 {
 	std::lock_guard lock(kamen_mutex);
 
@@ -104,7 +104,7 @@ void rider_gate::write_block(std::array<u8, 64>& reply_buf, u8 command, u8 seque
 	{
 		if (sector < 5 && block < 4)
 		{
-			memcpy(&figure.data[(sector * 4 * 16) + (block * 16)], to_write_buf, 16);
+			std::memcpy(&figure.data[(sector * 4 * 16) + (block * 16)], to_write_buf.data(), 16);
 		}
 	}
 
@@ -250,17 +250,17 @@ u16 usb_device_kamen_rider::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_kamen_rider::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_kamen_rider::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
-	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 }
 
-void usb_device_kamen_rider::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_kamen_rider::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
-	ensure(buf_size == 0x40);
+	ensure(buf.size() == 0x40);
 
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = static_cast<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 
 	if (endpoint == 0x81)
@@ -270,11 +270,11 @@ void usb_device_kamen_rider::interrupt_transfer(u32 buf_size, u8* buf, u32 endpo
 		std::optional<std::array<u8, 64>> response = g_ridergate.pop_added_removed_response();
 		if (response)
 		{
-			memcpy(buf, response.value().data(), 0x40);
+			memcpy(buf.data(), response.value().data(), 0x40);
 		}
 		else if (!m_queries.empty())
 		{
-			memcpy(buf, m_queries.front().data(), 0x20);
+			memcpy(buf.data(), m_queries.front().data(), 0x20);
 			m_queries.pop();
 		}
 		else
@@ -313,13 +313,13 @@ void usb_device_kamen_rider::interrupt_transfer(u32 buf_size, u8* buf, u32 endpo
 		case 0xD2: // Read
 		{
 			// Read 16 bytes from figure with UID buf[4] - buf[10]
-			g_ridergate.query_block(q_result, command, sequence, &buf[4], buf[11], buf[12]);
+			g_ridergate.query_block(q_result, command, sequence, std::span(buf.cbegin() + 4, buf.cend()), buf[11], buf[12]);
 			break;
 		}
 		case 0xD3:
 		{
 			// Write 16 bytes to figure with UID buf[4] - buf[10]
-			g_ridergate.write_block(q_result, command, sequence, &buf[4], buf[11], buf[12], &buf[13]);
+			g_ridergate.write_block(q_result, command, sequence, std::span(buf.cbegin() + 4, buf.cend()), buf[11], buf[12], std::span(buf.cbegin() + 13, buf.cend()));
 			break;
 		}
 		default:

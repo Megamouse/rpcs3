@@ -142,7 +142,7 @@ u16 usb_device_usio::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_usio::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_usio::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 
@@ -151,7 +151,7 @@ void usb_device_usio::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue
 	{
 	//default:
 		// Follow to default emulated handler
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 		//break;
 	}
 }
@@ -752,7 +752,7 @@ void usb_device_usio::usio_init(u8 channel, u16 reg, u16 size)
 	}
 }
 
-void usb_device_usio::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_usio::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
 	static bool expecting_data = false;
 	static std::vector<u8> usio_data;
@@ -772,12 +772,12 @@ void usb_device_usio::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, Us
 	{
 	case usio_endpoint::command_out:
 	{
-		transfer->expected_count = buf_size;
+		transfer->expected_count = ::narrow<u32>(buf.size());
 
 		if (expecting_data)
 		{
-			usio_data.insert(usio_data.end(), buf, buf + buf_size);
-			usio_length -= buf_size;
+			usio_data.insert(usio_data.end(), buf.cbegin(), buf.cend());
+			usio_length -= ::narrow<u16>(buf.size());
 
 			if (usio_length == 0)
 			{
@@ -788,13 +788,13 @@ void usb_device_usio::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, Us
 		}
 
 		// Commands
-		if (buf_size != sizeof(usio_command))
+		if (buf.size() != sizeof(usio_command))
 		{
 			usio_log.error("Expected a command but buf_size != %d", sizeof(usio_command));
 			return;
 		}
 
-		const auto cmd = read_from_ptr<usio_command>(std::span<const u8>(buf, buf_size));
+		const auto cmd = read_from_ptr<usio_command>(buf);
 
 		usio_channel  = cmd.op_channel & 0xF;
 		usio_register = cmd.reg;
@@ -832,8 +832,8 @@ void usb_device_usio::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, Us
 	}
 	case usio_endpoint::response_in:
 	{
-		const u32 size = std::min(buf_size, static_cast<u32>(response.size() - response_seek));
-		memcpy(buf, response.data() + response_seek, size);
+		const u32 size = std::min<u32>(buf.size(), static_cast<u32>(response.size() - response_seek));
+		std::memcpy(buf.data(), response.data() + response_seek, size);
 		response_seek += size;
 		transfer->expected_count = size;
 		break;

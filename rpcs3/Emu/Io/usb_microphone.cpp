@@ -508,10 +508,10 @@ u16 usb_device_mic::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	transfer->expected_time   = get_timestamp() + 1000;
 
@@ -522,7 +522,7 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		{
 		case SET_CUR:
 		{
-			ensure(buf_size >= 2);
+			ensure(buf.size() >= 2);
 			const u8 ch = wValue & 0xff;
 			if (ch == 0)
 			{
@@ -551,7 +551,7 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		switch (bRequest)
 		{
 		case SET_CUR:
-			ensure(buf_size >= 3);
+			ensure(buf.size() >= 3);
 			m_sample_rate = (buf[2] << 16) | (buf[1] << 8) | buf[0];
 			usb_mic_log.notice("Set Sample Rate: %d", m_sample_rate);
 			break;
@@ -565,7 +565,7 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		{
 		case GET_CUR:
 		{
-			ensure(buf_size >= 2);
+			ensure(buf.size() >= 2);
 			const u8 ch = wValue & 0xff;
 			if (ch == 2)
 			{
@@ -583,7 +583,7 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		}
 		case GET_MIN:
 		{
-			ensure(buf_size >= 2);
+			ensure(buf.size() >= 2);
 			constexpr s16 minVol = -256;
 			buf[0] = (minVol     ) & 0xff;
 			buf[1] = (minVol >> 8) & 0xff;
@@ -592,7 +592,7 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		}
 		case GET_MAX:
 		{
-			ensure(buf_size >= 2);
+			ensure(buf.size() >= 2);
 			constexpr s16 maxVol = 256;
 			buf[0] = (maxVol     ) & 0xff;
 			buf[1] = (maxVol >> 8) & 0xff;
@@ -608,7 +608,7 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		switch (bRequest)
 		{
 		case GET_CUR:
-			ensure(buf_size >= 3);
+			ensure(buf.size() >= 3);
 			buf[0] = (m_sample_rate      ) & 0xff;
 			buf[1] = (m_sample_rate >>  8) & 0xff;
 			buf[2] = (m_sample_rate >> 16) & 0xff;
@@ -620,12 +620,12 @@ void usb_device_mic::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue,
 		}
 		break;
 	default:
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 		break;
 	}
 
 	usb_mic_log.trace("control_transfer: req=0x%02X/0x%02X, val=0x%02x, idx=0x%02x, len=0x%02x, [%s]",
-		bmRequestType, bRequest, wValue, wIndex, wLength, fmt::buf_to_hexstring(buf, buf_size));
+		bmRequestType, bRequest, wValue, wIndex, wLength, fmt::buf_to_hexstring(buf.data(), buf.size()));
 }
 
 void usb_device_mic::isochronous_transfer(UsbTransfer* transfer)

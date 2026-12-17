@@ -82,7 +82,7 @@ static std::string handle_load(int slot, const std::string& path)
 	if (sky_file.read(buf.data(), buf.size()) != buf.size())
 		return "error file too small\n";
 
-	if (read_from_ptr<le_t<u16>>(buf, 0x1E) != skylander_crc16(0xFFFF, buf.data(), 0x1E))
+	if (read_from_ptr<le_t<u16>>(buf, 0x1E) != skylander_crc16(0xFFFF, buf, 0x1E))
 		return "error not a skylander file\n";
 
 	const u8 result = g_skyportal.load_skylander(buf, std::move(sky_file), slot);

@@ -48,7 +48,7 @@ void dimensions_toypad::get_blank_response(u8 type, u8 sequence, std::array<u8, 
 	reply_buf[3] = generate_checksum(reply_buf, 3);
 }
 
-void dimensions_toypad::generate_random_number(const u8* buf, u8 sequence, std::array<u8, 32>& reply_buf)
+void dimensions_toypad::generate_random_number(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf)
 {
 	// Decrypt payload into an 8 byte array
 	const std::array<u8, 8> value = decrypt(buf, std::nullopt);
@@ -61,7 +61,7 @@ void dimensions_toypad::generate_random_number(const u8* buf, u8 sequence, std::
 	std::array<u8, 8> value_to_encrypt = {};
 	// Encrypt 8 bytes, first 4 bytes is the decrypted confirmation from payload, 2nd 4 bytes are blank
 	write_to_ptr<be_t<u32>>(value_to_encrypt, conf);
-	const std::array<u8, 8> encrypted = encrypt(value_to_encrypt.data(), std::nullopt);
+	const std::array<u8, 8> encrypted = encrypt(value_to_encrypt, std::nullopt);
 	reply_buf[0] = 0x55;
 	reply_buf[1] = 0x09;
 	reply_buf[2] = sequence;
@@ -93,11 +93,11 @@ u32 dimensions_toypad::get_next()
 	return m_random_d;
 }
 
-std::array<u8, 8> dimensions_toypad::decrypt(const u8* buf, std::optional<std::array<u8, 16>> key)
+std::array<u8, 8> dimensions_toypad::decrypt(std::span<const u8> buf, std::optional<std::array<u8, 16>> key)
 {
 	// Value to decrypt is separated in to two little endian 32 bit unsigned integers
-	u32 data_one = read_from_ptr_unsafe<le_t<u32>>(buf);
-	u32 data_two = read_from_ptr_unsafe<le_t<u32>>(buf, 4);
+	u32 data_one = read_from_ptr<le_t<u32>>(buf);
+	u32 data_two = read_from_ptr<le_t<u32>>(buf, 4);
 
 	// Use the key as 4 32 bit little endian unsigned integers
 	u32 key_one;
@@ -139,12 +139,12 @@ std::array<u8, 8> dimensions_toypad::decrypt(const u8* buf, std::optional<std::a
 	return decrypted;
 }
 
-std::array<u8, 8> dimensions_toypad::encrypt(const u8* buf, std::optional<std::array<u8, 16>> key)
+std::array<u8, 8> dimensions_toypad::encrypt(std::span<const u8> buf, std::optional<std::array<u8, 16>> key)
 {
 	// Value to encrypt is separated in to two little endian 32 bit unsigned integers
 
-	u32 data_one = read_from_ptr_unsafe<le_t<u32>>(buf);
-	u32 data_two = read_from_ptr_unsafe<le_t<u32>>(buf, 4);
+	u32 data_one = read_from_ptr<le_t<u32>>(buf);
+	u32 data_two = read_from_ptr<le_t<u32>>(buf, 4);
 
 	// Use the key as 4 32 bit little endian unsigned integers
 	u32 key_one;
@@ -234,7 +234,8 @@ u32 dimensions_toypad::get_figure_id(const std::array<u8, 0x2D * 0x04>& buf)
 {
 	const std::array<u8, 16> figure_key = generate_figure_key(buf);
 
-	const std::array<u8, 8> decrypted = decrypt(&buf[36 * 4], figure_key);
+	constexpr usz offset = 36 * 4;
+	const std::array<u8, 8> decrypted = decrypt(std::span(buf.cbegin() + offset, buf.cend()), figure_key);
 
 	const u32 fig_num = read_from_ptr<le_t<u32>>(decrypted);
 	// Characters have their model number encrypted in page 36
@@ -243,7 +244,7 @@ u32 dimensions_toypad::get_figure_id(const std::array<u8, 0x2D * 0x04>& buf)
 		return fig_num;
 	}
 	// Vehicles/Gadgets have their model number written as little endian in page 36
-	return read_from_ptr<le_t<u32>>(buf, 36 * 4);
+	return read_from_ptr<le_t<u32>>(buf, offset);
 }
 
 dimensions_figure& dimensions_toypad::get_figure_by_index(u8 index)
@@ -251,7 +252,7 @@ dimensions_figure& dimensions_toypad::get_figure_by_index(u8 index)
 	return ::at32(m_figures, index);
 }
 
-void dimensions_toypad::random_uid(u8* uid_buffer)
+void dimensions_toypad::random_uid(std::span<u8> uid_buffer)
 {
 	uid_buffer[0] = 0x04;
 	uid_buffer[7] = 0x80;
@@ -263,7 +264,7 @@ void dimensions_toypad::random_uid(u8* uid_buffer)
 	}
 }
 
-void dimensions_toypad::get_challenge_response(const u8* buf, u8 sequence, std::array<u8, 32>& reply_buf)
+void dimensions_toypad::get_challenge_response(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf)
 {
 	// Decrypt payload into an 8 byte array
 	const std::array<u8, 8> value = decrypt(buf, std::nullopt);
@@ -276,7 +277,7 @@ void dimensions_toypad::get_challenge_response(const u8* buf, u8 sequence, std::
 	// followed by the confirmation from the decrypted payload
 	write_to_ptr<le_t<u32>>(value_to_encrypt, next_random);
 	write_to_ptr<be_t<u32>>(value_to_encrypt, 4, conf);
-	const std::array<u8, 8> encrypted = encrypt(value_to_encrypt.data(), std::nullopt);
+	const std::array<u8, 8> encrypted = encrypt(value_to_encrypt, std::nullopt);
 	reply_buf[0] = 0x55;
 	reply_buf[1] = 0x09;
 	reply_buf[2] = sequence;
@@ -308,7 +309,7 @@ void dimensions_toypad::query_block(u8 index, u8 page, std::array<u8, 32>& reply
 	reply_buf[20] = generate_checksum(reply_buf, 20);
 }
 
-void dimensions_toypad::write_block(u8 index, u8 page, const u8* to_write_buf, std::array<u8, 32>& reply_buf, u8 sequence)
+void dimensions_toypad::write_block(u8 index, u8 page, std::span<const u8> to_write_buf, std::array<u8, 32>& reply_buf, u8 sequence)
 {
 	std::lock_guard lock(m_dimensions_mutex);
 
@@ -325,19 +326,21 @@ void dimensions_toypad::write_block(u8 index, u8 page, const u8* to_write_buf, s
 		// Copy 4 bytes to the page on the figure requested by the game
 		if (figure.index != 255 && page < 0x2D)
 		{
+			const auto page_data = read_from_ptr<std::array<u8, 4>>(to_write_buf);
+
 			// Id is written to page 36
 			if (page == 36)
 			{
-				figure.id = read_from_ptr_unsafe<le_t<u32>>(to_write_buf);
+				figure.id = read_from_ptr<le_t<u32>>(page_data);
 			}
-			std::memcpy(figure.data.data() + (page * 4), to_write_buf, 4);
+			write_to_ptr(figure.data, page * 4, page_data);
 			figure.save();
 		}
 	}
 	reply_buf[4] = generate_checksum(reply_buf, 4);
 }
 
-void dimensions_toypad::get_model(const u8* buf, u8 sequence, std::array<u8, 32>& reply_buf)
+void dimensions_toypad::get_model(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf)
 {
 	// Decrypt payload to 8 byte array, byte 1 is the index, 4-7 are the confirmation
 	const std::array<u8, 8> value = decrypt(buf, std::nullopt);
@@ -352,7 +355,7 @@ void dimensions_toypad::get_model(const u8* buf, u8 sequence, std::array<u8, 32>
 		write_to_ptr<le_t<u32>>(value_to_encrypt, figure.id);
 	}
 	write_to_ptr<be_t<u32>>(value_to_encrypt, 4, conf);
-	const std::array<u8, 8> encrypted = encrypt(value_to_encrypt.data(), std::nullopt);
+	const std::array<u8, 8> encrypted = encrypt(value_to_encrypt, std::nullopt);
 	reply_buf[0] = 0x55;
 	reply_buf[1] = 0x0a;
 	reply_buf[2] = sequence;
@@ -495,7 +498,7 @@ bool dimensions_toypad::move_figure(u8 pad, u8 index, u8 old_pad, u8 old_index)
 
 bool dimensions_toypad::create_blank_character(std::array<u8, 0x2D * 0x04>& buf, u16 id)
 {
-	random_uid(buf.data());
+	random_uid(buf);
 	buf[3] = id & 0xFF;
 
 	// Only characters are created with their ID encrypted and stored in pages 36 and 37,
@@ -512,7 +515,7 @@ bool dimensions_toypad::create_blank_character(std::array<u8, 0x2D * 0x04>& buf,
 		write_to_ptr<le_t<u32>>(value_to_encrypt, id);
 		write_to_ptr<le_t<u32>>(value_to_encrypt, 4, id);
 
-		std::array<u8, 8> encrypted = encrypt(value_to_encrypt.data(), figure_key);
+		std::array<u8, 8> encrypted = encrypt(value_to_encrypt, figure_key);
 
 		std::memcpy(&buf[36 * 4], &encrypted[0], 4);
 		std::memcpy(&buf[37 * 4], &encrypted[4], 4);
@@ -575,17 +578,17 @@ u16 usb_device_dimensions::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_dimensions::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_dimensions::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
-	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 }
 
-void usb_device_dimensions::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_dimensions::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
-	ensure(buf_size == 0x20);
+	ensure(buf.size() == 0x20);
 
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = static_cast<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 
 	switch (endpoint)
@@ -597,11 +600,11 @@ void usb_device_dimensions::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoi
 		std::optional<std::array<u8, 32>> response = g_dimensionstoypad.pop_added_removed_response();
 		if (response)
 		{
-			std::memcpy(buf, response.value().data(), 0x20);
+			std::memcpy(buf.data(), response.value().data(), 0x20);
 		}
 		else if (!m_queries.empty())
 		{
-			std::memcpy(buf, m_queries.front().data(), 0x20);
+			std::memcpy(buf.data(), m_queries.front().data(), 0x20);
 			m_queries.pop();
 		}
 		else
@@ -635,13 +638,13 @@ void usb_device_dimensions::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoi
 		case 0xB1: // Seed
 		{
 			// Initialise a random number generator using the seed provided
-			g_dimensionstoypad.generate_random_number(&buf[4], sequence, q_result);
+			g_dimensionstoypad.generate_random_number(std::span(buf.cbegin() + 4, buf.cend()), sequence, q_result);
 			break;
 		}
 		case 0xB3: // Challenge
 		{
 			// Get the next number in the sequence based on the RNG from 0xB1 command
-			g_dimensionstoypad.get_challenge_response(&buf[4], sequence, q_result);
+			g_dimensionstoypad.get_challenge_response(std::span(buf.cbegin() + 4, buf.cend()), sequence, q_result);
 			break;
 		}
 		case 0xC0: // Color
@@ -666,13 +669,13 @@ void usb_device_dimensions::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoi
 		case 0xD3: // Write
 		{
 			// Write 4 bytes to page buf[5] to the figure at index buf[4]
-			g_dimensionstoypad.write_block(buf[4], buf[5], &buf[6], q_result, sequence);
+			g_dimensionstoypad.write_block(buf[4], buf[5], std::span(buf.cbegin() + 6, buf.cend()), q_result, sequence);
 			break;
 		}
 		case 0xD4: // Model
 		{
 			// Get the model id of the figure at index buf[4]
-			g_dimensionstoypad.get_model(&buf[4], sequence, q_result);
+			g_dimensionstoypad.get_model(std::span(buf.cbegin() + 4, buf.cend()), sequence, q_result);
 			break;
 		}
 		case 0xD0: // Tag List
@@ -682,13 +685,13 @@ void usb_device_dimensions::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoi
 		{
 			// Further investigation required
 			dimensions_log.error("Unimplemented LD Function: 0x%x", command);
-			dimensions_log.error("Request: %s", fmt::buf_to_hexstring(buf, buf_size));
+			dimensions_log.error("Request: %s", fmt::buf_to_hexstring(buf.data(), buf.size()));
 			break;
 		}
 		default:
 		{
 			dimensions_log.error("Unknown LD Function: 0x%x", command);
-			dimensions_log.error("Request: %s", fmt::buf_to_hexstring(buf, buf_size));
+			dimensions_log.error("Request: %s", fmt::buf_to_hexstring(buf.data(), buf.size()));
 			break;
 		}
 		}

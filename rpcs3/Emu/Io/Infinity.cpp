@@ -43,7 +43,7 @@ void infinity_base::get_blank_response(u8 sequence, std::array<u8, 32>& reply_bu
 	reply_buf[3] = generate_checksum(reply_buf, 3);
 }
 
-void infinity_base::descramble_and_seed(u8* buf, u8 sequence, std::array<u8, 32>& reply_buf)
+void infinity_base::descramble_and_seed(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf)
 {
 	u64 value = u64(buf[4]) << 56 | u64(buf[5]) << 48 | u64(buf[6]) << 40 | u64(buf[7]) << 32 |
 	            u64(buf[8]) << 24 | u64(buf[9]) << 16 | u64(buf[10]) << 8 | u64(buf[11]);
@@ -220,7 +220,7 @@ void infinity_base::query_block(u8 fig_num, u8 block, std::array<u8, 32>& reply_
 	reply_buf[20] = generate_checksum(reply_buf, 20);
 }
 
-void infinity_base::write_block(u8 fig_num, u8 block, const u8* to_write_buf,
+void infinity_base::write_block(u8 fig_num, u8 block, std::span<const u8> to_write_buf,
 	std::array<u8, 32>& reply_buf, u8 sequence)
 {
 	std::lock_guard lock(infinity_mutex);
@@ -234,7 +234,7 @@ void infinity_base::write_block(u8 fig_num, u8 block, const u8* to_write_buf,
 	const u8 file_block = (block == 0) ? 1 : (block * 4);
 	if (figure.present && file_block < 20)
 	{
-		memcpy(figure.data.data() + (file_block * 16), to_write_buf, 16);
+		memcpy(figure.data.data() + (file_block * 16), to_write_buf.data(), 16);
 		figure.save();
 	}
 	reply_buf[4] = generate_checksum(reply_buf, 4);
@@ -382,17 +382,17 @@ u16 usb_device_infinity::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_infinity::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_infinity::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
-	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 }
 
-void usb_device_infinity::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_infinity::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
-	ensure(buf_size == 0x20);
+	ensure(buf.size() == 0x20);
 
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = static_cast<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 
 	if (endpoint == 0x81)
@@ -402,11 +402,11 @@ void usb_device_infinity::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint
 		std::optional<std::array<u8, 32>> response = g_infinitybase.pop_added_removed_response();
 		if (response)
 		{
-			memcpy(buf, response.value().data(), 0x20);
+			memcpy(buf.data(), response.value().data(), 0x20);
 		}
 		else if (!m_queries.empty())
 		{
-			memcpy(buf, m_queries.front().data(), 0x20);
+			memcpy(buf.data(), m_queries.front().data(), 0x20);
 			m_queries.pop();
 		}
 	}
@@ -463,7 +463,7 @@ void usb_device_infinity::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint
 		case 0xA3:
 		{
 			// Write block to figure
-			g_infinitybase.write_block(buf[4], buf[5], &buf[7], q_result, sequence);
+			g_infinitybase.write_block(buf[4], buf[5], std::span(buf.cbegin() + 7, buf.cend()), q_result, sequence);
 			break;
 		}
 		case 0xB4:

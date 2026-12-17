@@ -19,11 +19,11 @@ class infinity_base
 {
 public:
 	void get_blank_response(u8 sequence, std::array<u8, 32>& reply_buf);
-	void descramble_and_seed(u8* buf, u8 sequence, std::array<u8, 32>& reply_buf);
+	void descramble_and_seed(std::span<const u8> buf, u8 sequence, std::array<u8, 32>& reply_buf);
 	void get_next_and_scramble(u8 sequence, std::array<u8, 32>& reply_buf);
 	void get_present_figures(u8 sequence, std::array<u8, 32>& reply_buf);
 	void query_block(u8 fig_num, u8 block, std::array<u8, 32>& reply_buf, u8 sequence);
-	void write_block(u8 fig_num, u8 block, const u8* to_write_buf, std::array<u8, 32>& reply_buf, u8 sequence);
+	void write_block(u8 fig_num, u8 block, std::span<const u8> to_write_buf, std::array<u8, 32>& reply_buf, u8 sequence);
 	void get_figure_identifier(u8 fig_num, u8 sequence, std::array<u8, 32>& reply_buf);
 	std::optional<std::array<u8, 32>> pop_added_removed_response();
 
@@ -63,8 +63,8 @@ public:
 	static std::shared_ptr<usb_device> make_instance(u32 controller_index, const std::array<u8, 7>& location);
 	static u16 get_num_emu_devices();
 
-	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer) override;
-	void interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer) override;
+	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer) override;
+	void interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer) override;
 
 protected:
 	std::queue<std::array<u8, 32>> m_queries;

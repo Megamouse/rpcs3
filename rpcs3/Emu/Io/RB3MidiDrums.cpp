@@ -288,15 +288,15 @@ std::chrono::milliseconds window()
 namespace
 {
 
-void set_flag(u8* buf, [[maybe_unused]] std::string_view name, const controller::FlagByIndex& fbi)
+void set_flag(std::span<u8> buf, [[maybe_unused]] std::string_view name, const controller::FlagByIndex& fbi)
 {
-	auto i = fbi[drum::INDEX];
-	auto flag = fbi[drum::FLAG];
+	const auto i = fbi[drum::INDEX];
+	const auto flag = fbi[drum::FLAG];
 	buf[i] |= flag;
 	// rb3_midi_drums_log.success("wrote flag %x at index %d", flag, i);
 }
 
-void set_flag_if_any(u8* buf, std::string_view name, const controller::FlagByIndex& fbi, const std::vector<u8> velocities)
+void set_flag_if_any(std::span<u8> buf, std::string_view name, const controller::FlagByIndex& fbi, const std::vector<u8> velocities)
 {
 	if (std::none_of(velocities.begin(), velocities.end(), [](u8 velocity){ return velocity >= midi::min_velocity(); }))
 	{
@@ -428,7 +428,7 @@ static const std::array<u8, 40> enabled_response = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x21, 0x26, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00};
 
-void usb_device_rb3_midi_drums::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_rb3_midi_drums::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 
@@ -437,9 +437,9 @@ void usb_device_rb3_midi_drums::control_transfer(u8 bmRequestType, u8 bRequest, 
 	// wants to enable midi data or disable it
 	if (bmRequestType == 0x21 && bRequest == 0x9 && wLength == 40)
 	{
-		if (buf_size < 3)
+		if (buf.size() < 3)
 		{
-			rb3_midi_drums_log.warning("buffer size < 3, bailing out early (buf_size=0x%x)", buf_size);
+			rb3_midi_drums_log.warning("buffer size < 3, bailing out early (buf_size=0x%x)", buf.size());
 			return;
 		}
 
@@ -466,19 +466,19 @@ void usb_device_rb3_midi_drums::control_transfer(u8 bmRequestType, u8 bRequest, 
 	{
 		//rb3_midi_drums_log.success("[control_transfer] config 0xa1 0x1 length %d", wLength);
 
-		transfer->expected_count = buf_size;
+		transfer->expected_count = ::narrow<u32>(buf.size());
 		if (buttons_enabled)
 		{
 			const usz remaining_bytes = enabled_response.size() - response_pos;
-			const usz copied_bytes = std::min<usz>(remaining_bytes, buf_size);
-			memcpy(buf, &enabled_response[response_pos], copied_bytes);
+			const usz copied_bytes = std::min<usz>(remaining_bytes, buf.size());
+			memcpy(buf.data(), &enabled_response[response_pos], copied_bytes);
 			response_pos += copied_bytes;
 		}
 		else
 		{
 			const usz remaining_bytes = disabled_response.size() - response_pos;
-			const usz copied_bytes = std::min<usz>(remaining_bytes, buf_size);
-			memcpy(buf, &disabled_response[response_pos], copied_bytes);
+			const usz copied_bytes = std::min<usz>(remaining_bytes, buf.size());
+			memcpy(buf.data(), &disabled_response[response_pos], copied_bytes);
 			response_pos += copied_bytes;
 		}
 	}
@@ -500,26 +500,26 @@ void usb_device_rb3_midi_drums::control_transfer(u8 bmRequestType, u8 bRequest, 
 	else
 	{
 		rb3_midi_drums_log.error("unhandled control_transfer: request %x, type %x, length %x", bmRequestType, bRequest, wLength);
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 	}
 }
 
-void usb_device_rb3_midi_drums::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_rb3_midi_drums::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	// the real device takes 8ms to send a response, but there is
 	// no reason we can't make it faster
 	transfer->expected_time = get_timestamp() + 1'000;
 
 	const auto& bytes = controller::default_state;
-	if (buf_size < bytes.size())
+	if (buf.size() < bytes.size())
 	{
-		rb3_midi_drums_log.warning("buffer size < %x, bailing out early (buf_size=0x%x)", bytes.size(), buf_size);
+		rb3_midi_drums_log.warning("buffer size < %x, bailing out early (buf_size=0x%x)", bytes.size(), buf.size());
 		return;
 	}
-	memcpy(buf, bytes.data(), bytes.size());
+	std::memcpy(buf.data(), bytes.data(), bytes.size());
 
 	if (g_cfg_rb3drums.reload_requested)
 	{
@@ -545,7 +545,7 @@ void usb_device_rb3_midi_drums::interrupt_transfer(u32 buf_size, u8* buf, u32 /*
 			break;
 		}
 
-		auto kit_state = parse_midi_message(midi_msg, size);
+		auto kit_state = parse_midi_message(std::span(midi_msg, size));
 		if (auto combo_state = combo.take_state())
 		{
 			if (combo_state->toggle_hold_kick)
@@ -609,9 +609,9 @@ void usb_device_rb3_midi_drums::interrupt_transfer(u32 buf_size, u8* buf, u32 /*
 	}
 }
 
-rb3drums::KitState usb_device_rb3_midi_drums::parse_midi_message(u8* msg, usz size)
+rb3drums::KitState usb_device_rb3_midi_drums::parse_midi_message(std::span<const u8> msg)
 {
-	if (size < 3)
+	if (msg.size() < 3)
 	{
 		rb3_midi_drums_log.warning("parse_midi_message: encountered message with size less than 3 bytes");
 		return rb3drums::KitState{};
@@ -709,7 +709,7 @@ bool usb_device_rb3_midi_drums::is_midi_cc(const u8 id, const u8 value)
 	return false;
 }
 
-void usb_device_rb3_midi_drums::write_state(u8* buf, const rb3drums::KitState& kit_state)
+void usb_device_rb3_midi_drums::write_state(std::span<u8> buf, const rb3drums::KitState& kit_state)
 {
 	// See: https://github.com/TheNathannator/PlasticBand/blob/main/Docs/Instruments/4-Lane%20Drums/PS3%20and%20Wii.md#input-info
 

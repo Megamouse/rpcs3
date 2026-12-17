@@ -28,7 +28,7 @@ public:
 
 	static u16 get_num_emu_devices();
 
-	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer) override;
+	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer) override;
 	void isochronous_transfer(UsbTransfer* transfer) override;
 
 private:

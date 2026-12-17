@@ -21,8 +21,8 @@ public:
 	void get_blank_response(std::array<u8, 64>& reply_buf, u8 command, u8 sequence);
 	void wake_rider_gate(std::array<u8, 64>& reply_buf, u8 command, u8 sequence);
 	void get_list_tags(std::array<u8, 64>& reply_buf, u8 command, u8 sequence);
-	void query_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, const u8* uid, u8 sector, u8 block);
-	void write_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, const u8* uid, u8 sector, u8 block, const u8* to_write_buf);
+	void query_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, std::span<const u8> uid, u8 sector, u8 block);
+	void write_block(std::array<u8, 64>& reply_buf, u8 command, u8 sequence, std::span<const u8> uid, u8 sector, u8 block, std::span<const u8> to_write_buf);
 	std::optional<std::array<u8, 64>> pop_added_removed_response();
 
 	bool remove_figure(u8 position);
@@ -52,8 +52,8 @@ public:
 	static std::shared_ptr<usb_device> make_instance(u32 controller_index, const std::array<u8, 7>& location);
 	static u16 get_num_emu_devices();
 
-	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer) override;
-	void interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer) override;
+	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer) override;
+	void interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer) override;
 
 protected:
 	std::queue<std::array<u8, 64>> m_queries;

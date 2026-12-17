@@ -102,7 +102,7 @@ static const std::array<u8, 40> enabled_response = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x21, 0x26, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00};
 
-void usb_device_rb3_midi_keyboard::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_rb3_midi_keyboard::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 
@@ -111,9 +111,9 @@ void usb_device_rb3_midi_keyboard::control_transfer(u8 bmRequestType, u8 bReques
 	// wants to enable midi data or disable it
 	if (bmRequestType == 0x21 && bRequest == 0x9 && wLength == 40)
 	{
-		if (buf_size < 3)
+		if (buf.size() < 3)
 		{
-			rb3_midi_keyboard_log.warning("buffer size < 3, bailing out early (buf_size=0x%x)", buf_size);
+			rb3_midi_keyboard_log.warning("buffer size < 3, bailing out early (buf_size=0x%x)", buf.size());
 			return;
 		}
 
@@ -137,19 +137,19 @@ void usb_device_rb3_midi_keyboard::control_transfer(u8 bmRequestType, u8 bReques
 	// the game expects some sort of response to the configuration packet
 	else if (bmRequestType == 0xa1 && bRequest == 0x1)
 	{
-		transfer->expected_count = buf_size;
+		transfer->expected_count = ::narrow<u32>(buf.size());
 		if (buttons_enabled)
 		{
 			const usz remaining_bytes = enabled_response.size() - response_pos;
-			const usz copied_bytes = std::min<usz>(remaining_bytes, buf_size);
-			memcpy(buf, &enabled_response[response_pos], copied_bytes);
+			const usz copied_bytes = std::min<usz>(remaining_bytes, buf.size());
+			memcpy(buf.data(), &enabled_response[response_pos], copied_bytes);
 			response_pos += copied_bytes;
 		}
 		else
 		{
 			const usz remaining_bytes = disabled_response.size() - response_pos;
-			const usz copied_bytes = std::min<usz>(remaining_bytes, buf_size);
-			memcpy(buf, &disabled_response[response_pos], copied_bytes);
+			const usz copied_bytes = std::min<usz>(remaining_bytes, buf.size());
+			memcpy(buf.data(), &disabled_response[response_pos], copied_bytes);
 			response_pos += copied_bytes;
 		}
 	}
@@ -160,14 +160,14 @@ void usb_device_rb3_midi_keyboard::control_transfer(u8 bmRequestType, u8 bReques
 	}
 	else
 	{
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 	}
 }
 
-void usb_device_rb3_midi_keyboard::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_rb3_midi_keyboard::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
 	transfer->fake = true;
-	transfer->expected_count = buf_size;
+	transfer->expected_count = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	// the real device takes 8ms to send a response, but there is
 	// no reason we can't make it faster
@@ -180,13 +180,13 @@ void usb_device_rb3_midi_keyboard::interrupt_transfer(u32 buf_size, u8* buf, u32
 		0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00,
 		0x02, 0x00, 0x02};
 
-	if (buf_size < bytes.size())
+	if (buf.size() < bytes.size())
 	{
-		rb3_midi_keyboard_log.warning("buffer size < %x, bailing out early (buf_size=0x%x)", bytes.size(), buf_size);
+		rb3_midi_keyboard_log.warning("buffer size < %x, bailing out early (buf_size=0x%x)", bytes.size(), buf.size());
 		return;
 	}
 
-	memcpy(buf, bytes.data(), bytes.size());
+	std::memcpy(buf.data(), bytes.data(), bytes.size());
 
 	while (true)
 	{
@@ -206,19 +206,19 @@ void usb_device_rb3_midi_keyboard::interrupt_transfer(u32 buf_size, u8* buf, u32
 			break;
 		}
 
-		parse_midi_message(midi_msg, size);
+		parse_midi_message(std::span(midi_msg, size));
 	}
 
 	write_state(buf);
 }
 
-void usb_device_rb3_midi_keyboard::parse_midi_message(u8* msg, usz size)
+void usb_device_rb3_midi_keyboard::parse_midi_message(std::span<const u8> msg)
 {
 	// this is not emulated correctly but the game doesn't seem to care
 	button_state.count++;
 
 	// handle note on/off messages
-	if (size == 3 && (msg[0] == 0x80 || msg[0] == 0x90))
+	if (msg.size() == 3 && (msg[0] == 0x80 || msg[0] == 0x90))
 	{
 		const bool note_on = (0x10 & msg[0]) == 0x10 && msg[2] != 0;
 
@@ -272,7 +272,7 @@ void usb_device_rb3_midi_keyboard::parse_midi_message(u8* msg, usz size)
 	}
 
 	// control channel for overdrive
-	else if (size == 3 && msg[0] == 0xB0)
+	else if (msg.size() == 3 && msg[0] == 0xB0)
 	{
 		switch (msg[1])
 		{
@@ -286,7 +286,7 @@ void usb_device_rb3_midi_keyboard::parse_midi_message(u8* msg, usz size)
 	}
 
 	// pitch wheel
-	else if (size == 3 && msg[0] == 0xE0)
+	else if (msg.size() == 3 && msg[0] == 0xE0)
 	{
 		const u16 msb = msg[2];
 		const u16 lsb = msg[1];
@@ -294,7 +294,7 @@ void usb_device_rb3_midi_keyboard::parse_midi_message(u8* msg, usz size)
 	}
 }
 
-void usb_device_rb3_midi_keyboard::write_state(u8* buf)
+void usb_device_rb3_midi_keyboard::write_state(std::span<u8> buf)
 {
 	// buttons
 	buf[0] |= 0b0000'0010 * button_state.cross;

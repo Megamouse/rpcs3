@@ -18,9 +18,10 @@ usb_device::usb_device(const std::array<u8, 7>& location)
 	this->location = location;
 }
 
-void usb_device::get_location(u8* location) const
+void usb_device::get_location(std::span<u8> location) const
 {
-	memcpy(location, this->location.data(), 7);
+	ensure(location.size() >= 7);
+	memcpy(location.data(), this->location.data(), 7);
 }
 
 const UsbDeviceEndpoint* usb_device::find_endpoint(u8 endpoint_addr) const
@@ -43,9 +44,9 @@ void usb_device::read_descriptors()
 {
 }
 
-u32 usb_device::get_configuration(u8* buf)
+u32 usb_device::get_configuration(std::span<u8> buf)
 {
-	*buf = current_config;
+	write_to_ptr(buf, current_config);
 	return sizeof(u8);
 }
 
@@ -202,7 +203,6 @@ void usb_device_passthrough::read_descriptors()
 		for (int idx = buf[0]; (idx + 2) <= ssize;)
 		{
 			const u8 len = buf[idx];
-			ensure(len > 0);
 			conf.add_node(UsbDescriptorNode(len, buf[idx + 1], &buf[idx + 2]));
 			idx += len;
 		}
@@ -210,16 +210,22 @@ void usb_device_passthrough::read_descriptors()
 	patch_descriptors();
 }
 
-u32 usb_device_passthrough::get_configuration(u8* buf)
+u32 usb_device_passthrough::get_configuration(std::span<u8> buf)
 {
-	return (libusb_get_configuration(lusb_handle, reinterpret_cast<int*>(buf)) == LIBUSB_SUCCESS) ? sizeof(u8) : 0;
-};
+	int config = 0;
+	if (libusb_get_configuration(lusb_handle, &config) == LIBUSB_SUCCESS)
+	{
+		write_to_ptr(buf, static_cast<u8>(config));
+		return sizeof(u8);
+	}
+	return 0;
+}
 
 bool usb_device_passthrough::set_configuration(u8 cfg_num)
 {
 	usb_device::set_configuration(cfg_num);
 	return (libusb_set_configuration(lusb_handle, cfg_num) == LIBUSB_SUCCESS);
-};
+}
 
 bool usb_device_passthrough::set_interface(u8 int_num, u8 alt_num)
 {
@@ -227,20 +233,20 @@ bool usb_device_passthrough::set_interface(u8 int_num, u8 alt_num)
 	return (libusb_claim_interface(lusb_handle, int_num) == LIBUSB_SUCCESS);
 }
 
-void usb_device_passthrough::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, [[maybe_unused]] u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_passthrough::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, [[maybe_unused]] u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
-	if (transfer->setup_buf.size() < buf_size + LIBUSB_CONTROL_SETUP_SIZE)
-		transfer->setup_buf.resize(buf_size + LIBUSB_CONTROL_SETUP_SIZE);
+	if (transfer->setup_buf.size() < buf.size() + LIBUSB_CONTROL_SETUP_SIZE)
+		transfer->setup_buf.resize(buf.size() + LIBUSB_CONTROL_SETUP_SIZE);
 
-	transfer->control_destbuf = (bmRequestType & LIBUSB_ENDPOINT_IN) ? buf : nullptr;
+	transfer->control_destbuf = (bmRequestType & LIBUSB_ENDPOINT_IN) ? buf.data() : nullptr;
 
-	libusb_fill_control_setup(transfer->setup_buf.data(), bmRequestType, bRequest, wValue, wIndex, buf_size);
-	memcpy(transfer->setup_buf.data() + LIBUSB_CONTROL_SETUP_SIZE, buf, buf_size);
+	libusb_fill_control_setup(transfer->setup_buf.data(), bmRequestType, bRequest, wValue, wIndex, buf.size());
+	std::memcpy(transfer->setup_buf.data() + LIBUSB_CONTROL_SETUP_SIZE, buf.data(), buf.size());
 	libusb_fill_control_transfer(transfer->transfer, lusb_handle, transfer->setup_buf.data(), callback_transfer, transfer, 0);
 	send_libusb_transfer(transfer->transfer);
 }
 
-void usb_device_passthrough::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_passthrough::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
 	// Pick the libusb helper matching the endpoint's actual transfer type. The PS3 USB
 	// stack routes both bulk and interrupt transfers through this method, but submitting
@@ -249,15 +255,15 @@ void usb_device_passthrough::interrupt_transfer(u32 buf_size, u8* buf, u32 endpo
 	const bool is_bulk = ep_desc && (ep_desc->bmAttributes & LIBUSB_TRANSFER_TYPE_MASK) == LIBUSB_TRANSFER_TYPE_BULK;
 
 	sys_usbd.trace("USIO debug: submitting passthrough transfer endpoint=0x%x dir=%s size=0x%x type=%s",
-		endpoint, (endpoint & LIBUSB_ENDPOINT_IN) ? "IN" : "OUT", buf_size, is_bulk ? "bulk" : "interrupt");
+		endpoint, (endpoint & LIBUSB_ENDPOINT_IN) ? "IN" : "OUT", buf.size(), is_bulk ? "bulk" : "interrupt");
 
 	if (is_bulk)
 	{
-		libusb_fill_bulk_transfer(transfer->transfer, lusb_handle, endpoint, buf, buf_size, callback_transfer, transfer, 0);
+		libusb_fill_bulk_transfer(transfer->transfer, lusb_handle, endpoint, buf.data(), buf.size(), callback_transfer, transfer, 0);
 	}
 	else
 	{
-		libusb_fill_interrupt_transfer(transfer->transfer, lusb_handle, endpoint, buf, buf_size, callback_transfer, transfer, 0);
+		libusb_fill_interrupt_transfer(transfer->transfer, lusb_handle, endpoint, buf.data(), buf.size(), callback_transfer, transfer, 0);
 	}
 	send_libusb_transfer(transfer->transfer);
 }
@@ -295,18 +301,13 @@ bool usb_device_emulated::open_device()
 	return true;
 }
 
-u32 usb_device_emulated::get_descriptor(u8 type, u8 index, u8* buf, u32 buf_size)
+u32 usb_device_emulated::get_descriptor(u8 type, u8 index, std::span<u8> buf)
 {
-	if (!buf)
-	{
-		return 0;
-	}
-
 	std::array<u8, 2> header;
 	header = {static_cast<u8>(header.size()), type};
 
-	u32 expected_count = std::min<u32>(static_cast<u32>(header.size()), buf_size);
-	std::memcpy(buf, header.data(), expected_count);
+	u32 expected_count = std::min<u32>(header.size(), buf.size());
+	std::memcpy(buf.data(), header.data(), expected_count);
 
 	if (expected_count < header.size())
 		return expected_count;
@@ -316,8 +317,8 @@ u32 usb_device_emulated::get_descriptor(u8 type, u8 index, u8* buf, u32 buf_size
 	case USB_DESCRIPTOR_DEVICE:
 	{
 		buf[0] = device.bLength;
-		expected_count = std::min(device.bLength, ::narrow<u8>(buf_size));
-		std::memcpy(buf + header.size(), device.data, expected_count - header.size());
+		expected_count = std::min(device.bLength, ::narrow<u8>(buf.size()));
+		std::memcpy(buf.data() + header.size(), device.data, expected_count - header.size());
 		break;
 	}
 	case USB_DESCRIPTOR_CONFIG:
@@ -325,8 +326,8 @@ u32 usb_device_emulated::get_descriptor(u8 type, u8 index, u8* buf, u32 buf_size
 		if (index < device.subnodes.size())
 		{
 			buf[0] = device.subnodes[index].bLength;
-			expected_count = std::min(device.subnodes[index].bLength, ::narrow<u8>(buf_size));
-			std::memcpy(buf + header.size(), device.subnodes[index].data, expected_count - header.size());
+			expected_count = std::min(device.subnodes[index].bLength, ::narrow<u8>(buf.size()));
+			std::memcpy(buf.data() + header.size(), device.subnodes[index].data, expected_count - header.size());
 		}
 		break;
 	}
@@ -338,39 +339,39 @@ u32 usb_device_emulated::get_descriptor(u8 type, u8 index, u8* buf, u32 buf_size
 			{
 				constexpr u8 len = static_cast<u8>(sizeof(u16) + header.size());
 				buf[0] = len;
-				expected_count = std::min(len, ::narrow<u8>(buf_size));
+				expected_count = std::min(len, ::narrow<u8>(buf.size()));
 				constexpr le_t<u16> langid = 0x0409; // English (United States)
-				std::memcpy(buf + header.size(), &langid, expected_count - header.size());
+				std::memcpy(buf.data() + header.size(), &langid, expected_count - header.size());
 			}
 			else
 			{
 				const std::u16string u16str = utf8_to_utf16(strings[index - 1]);
 				const u8 len = static_cast<u8>(std::min(u16str.size() * sizeof(u16) + header.size(), static_cast<usz>(0xFF)));
 				buf[0] = len;
-				expected_count = std::min(len, ::narrow<u8>(std::min<u32>(255, buf_size)));
-				std::memcpy(buf + header.size(), u16str.data(), expected_count - header.size());
+				expected_count = std::min(len, ::narrow<u8>(std::min<u32>(255, buf.size())));
+				std::memcpy(buf.data() + header.size(), u16str.data(), expected_count - header.size());
 			}
 		}
 		break;
 	}
-	default: sys_usbd.error("Unhandled DescriptorType: get_descriptor(type=0x%02x, index=0x%02x, buf=*0x%x, buf_size=0x%x)", type, index, buf, buf_size); break;
+	default: sys_usbd.error("Unhandled DescriptorType: get_descriptor(type=0x%02x, index=0x%02x, buf=*0x%x, buf_size=0x%x)", type, index, buf.data(), buf.size()); break;
 	}
 
 	return expected_count;
 }
 
-u32 usb_device_emulated::get_status(bool self_powered, bool remote_wakeup, u8* buf, u32 buf_size)
+u32 usb_device_emulated::get_status(bool self_powered, bool remote_wakeup, std::span<u8> buf)
 {
-	const u32 expected_count = buf ? std::min<u32>(sizeof(u16), buf_size) : 0;
+	const u32 expected_count = std::min<u32>(sizeof(u16), buf.size());
 	const u16 device_status = static_cast<int>(self_powered) | static_cast<int>(remote_wakeup) << 1;
-	std::memcpy(buf, &device_status, expected_count);
+	std::memcpy(buf.data(), &device_status, expected_count);
 	return expected_count;
 }
 
-void usb_device_emulated::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 /*wLength*/, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_emulated::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 /*wLength*/, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	transfer->expected_time   = usb_device::get_timestamp() + 100;
 
@@ -393,8 +394,8 @@ void usb_device_emulated::control_transfer(u8 bmRequestType, u8 bRequest, u16 wV
 	case 0U /*silences warning*/ | LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_STANDARD | LIBUSB_RECIPIENT_DEVICE: // 0x80
 		switch (bRequest)
 		{
-		case LIBUSB_REQUEST_GET_STATUS: transfer->expected_count = get_status(false, false, buf, buf_size); break;
-		case LIBUSB_REQUEST_GET_DESCRIPTOR: transfer->expected_count = get_descriptor(wValue >> 8, wValue & 0xFF, buf, buf_size); break;
+		case LIBUSB_REQUEST_GET_STATUS: transfer->expected_count = get_status(false, false, buf); break;
+		case LIBUSB_REQUEST_GET_DESCRIPTOR: transfer->expected_count = get_descriptor(wValue >> 8, wValue & 0xFF, buf); break;
 		case LIBUSB_REQUEST_GET_CONFIGURATION: transfer->expected_count = get_configuration(buf); break;
 		default: sys_usbd.error("Unhandled control transfer(0x%02x): 0x%02x", bmRequestType, bRequest); break;
 		}
@@ -403,7 +404,7 @@ void usb_device_emulated::control_transfer(u8 bmRequestType, u8 bRequest, u16 wV
 	}
 }
 
-void usb_device_emulated::interrupt_transfer(u32 /*buf_size*/, u8* /*buf*/, u32 /*endpoint*/, UsbTransfer* /*transfer*/)
+void usb_device_emulated::interrupt_transfer(std::span<u8> /*buf*/, u32 /*endpoint*/, UsbTransfer* /*transfer*/)
 {
 }
 

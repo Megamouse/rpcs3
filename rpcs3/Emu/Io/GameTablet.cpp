@@ -49,17 +49,17 @@ struct GameTablet_data
 };
 #pragma pack(pop)
 
-enum
+enum GameTablet_Dpad
 {
-	Dpad_North,
-	Dpad_NE,
-	Dpad_East,
-	Dpad_SE,
-	Dpad_South,
-	Dpad_SW,
-	Dpad_West,
-	Dpad_NW,
-	Dpad_None = 0x0f
+	North,
+	NE,
+	East,
+	SE,
+	South,
+	SW,
+	West,
+	NW,
+	Neutral = 0x0f
 };
 
 usb_device_gametablet::usb_device_gametablet(u32 controller_index, const std::array<u8, 7>& location)
@@ -125,10 +125,10 @@ usb_device_gametablet::~usb_device_gametablet()
 {
 }
 
-void usb_device_gametablet::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_gametablet::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	transfer->expected_time   = get_timestamp() + 100;
 
@@ -139,29 +139,31 @@ void usb_device_gametablet::control_transfer(u8 bmRequestType, u8 bRequest, u16 
 		switch (bRequest)
 		{
 		case 0x09: // SET_REPORT
-			ensure(buf_size > 2);
+		{
+			const u8 leds = read_from_ptr<u8>(buf, 2);
 			gametablet_log.trace("Leds: %s/%s/%s/%s",
-				buf[2] & 1 ? "ON" : "OFF",
-				buf[2] & 2 ? "ON" : "OFF",
-				buf[2] & 4 ? "ON" : "OFF",
-				buf[2] & 8 ? "ON" : "OFF");
+				leds & 1 ? "ON" : "OFF",
+				leds & 2 ? "ON" : "OFF",
+				leds & 4 ? "ON" : "OFF",
+				leds & 8 ? "ON" : "OFF");
 			break;
+		}
 		default:
 			gametablet_log.error("Unhandled Request: 0x%02X/0x%02X", bmRequestType, bRequest);
 			break;
 		}
 		break;
 	default:
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 		break;
 	}
 }
 
 extern bool is_input_allowed();
 
-void usb_device_gametablet::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_gametablet::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
-	ensure(buf_size >= sizeof(GameTablet_data));
+	ensure(buf.size() >= sizeof(GameTablet_data));
 
 	transfer->fake            = true;
 	transfer->expected_count  = sizeof(GameTablet_data);
@@ -171,7 +173,7 @@ void usb_device_gametablet::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endp
 
 	GameTablet_data gt{};
 
-	gt.dpad = Dpad_None;
+	gt.dpad = GameTablet_Dpad::Neutral;
 	gt.stick_lx = gt.stick_ly = gt.stick_rx = gt.stick_ry = 0x80;
 	gt.pressure = 0x72;
 	gt.pos_x_hi = gt.pos_y_hi = 0x0f;
@@ -180,14 +182,14 @@ void usb_device_gametablet::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endp
 
 	if (!is_input_allowed())
 	{
-		std::memcpy(buf, &gt, sizeof(GameTablet_data));
+		write_to_ptr(buf, gt);
 		return;
 	}
 
 	if (g_cfg.io.mouse == mouse_handler::null)
 	{
 		gametablet_log.warning("GameTablet requires a Mouse Handler enabled");
-		std::memcpy(buf, &gt, sizeof(GameTablet_data));
+		write_to_ptr(buf, gt);
 		return;
 	}
 
@@ -260,24 +262,22 @@ void usb_device_gametablet::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endp
 		}
 	}
 
-	if (!up && !right && !down && !left)
-		gt.dpad = Dpad_None;
-	else if (up && !left && !right)
-		gt.dpad = Dpad_North;
+	if (up && !left && !right)
+		gt.dpad = GameTablet_Dpad::North;
 	else if (up && right)
-		gt.dpad = Dpad_NE;
+		gt.dpad = GameTablet_Dpad::NE;
 	else if (right && !up && !down)
-		gt.dpad = Dpad_East;
+		gt.dpad = GameTablet_Dpad::East;
 	else if (down && right)
-		gt.dpad = Dpad_SE;
+		gt.dpad = GameTablet_Dpad::SE;
 	else if (down && !left && !right)
-		gt.dpad = Dpad_South;
+		gt.dpad = GameTablet_Dpad::South;
 	else if (down && left)
-		gt.dpad = Dpad_SW;
+		gt.dpad = GameTablet_Dpad::SW;
 	else if (left && !up && !down)
-		gt.dpad = Dpad_West;
+		gt.dpad = GameTablet_Dpad::West;
 	else if (up && left)
-		gt.dpad = Dpad_NW;
+		gt.dpad = GameTablet_Dpad::NW;
 
 	auto& mouse_handler = g_fxo->get<MouseHandlerBase>();
 	std::lock_guard mouse_lock(mouse_handler.mutex);
@@ -287,7 +287,7 @@ void usb_device_gametablet::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endp
 	constexpr u8 mouse_index = 0;
 	if (mouse_index >= mouse_handler.GetMice().size())
 	{
-		std::memcpy(buf, &gt, sizeof(GameTablet_data));
+		write_to_ptr(buf, gt);
 		return;
 	}
 
@@ -310,5 +310,5 @@ void usb_device_gametablet::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endp
 	gt.pos_x_lo = static_cast<u8>(tablet_x_pos % 0x100);
 	gt.pos_y_lo = static_cast<u8>(tablet_y_pos % 0x100);
 
-	std::memcpy(buf, &gt, sizeof(GameTablet_data));
+	write_to_ptr(buf, gt);
 }

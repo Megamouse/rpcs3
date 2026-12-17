@@ -418,11 +418,11 @@ u16 usb_device_logitech_g27::get_num_emu_devices()
 	return 1;
 }
 
-void usb_device_logitech_g27::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_logitech_g27::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
-	logitech_g27_log.notice("control transfer bmRequestType %02x, bRequest %02x, wValue %04x, wIndex %04x, wLength %04x, %s", bmRequestType, bRequest, wValue, wIndex, wLength, fmt::buf_to_hexstring(buf, buf_size));
+	logitech_g27_log.notice("control transfer bmRequestType %02x, bRequest %02x, wValue %04x, wIndex %04x, wLength %04x, %s", bmRequestType, bRequest, wValue, wIndex, wLength, fmt::buf_to_hexstring(buf.data(), buf.size()));
 
-	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+	usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 }
 
 static bool sdl_joysticks_equal(std::map<u64, std::vector<SDL_Joystick*>>& left, std::map<u64, std::vector<SDL_Joystick*>>& right)
@@ -996,10 +996,9 @@ static u8 sdl_to_logitech_g27_pedal(const std::map<u64, std::vector<SDL_Joystick
 	return unsigned_avg * 0xFF / 0xFFFF;
 }
 
-void usb_device_logitech_g27::transfer_dfex(u32 buf_size, u8* buf, UsbTransfer* transfer) const
+void usb_device_logitech_g27::transfer_dfex(std::span<u8> buf, UsbTransfer* transfer) const
 {
 	DFEX_data data{};
-	ensure(buf_size >= sizeof(data));
 	transfer->expected_count = sizeof(data);
 
 	const std::lock_guard lock(m_sdl_handles_mutex);
@@ -1027,13 +1026,12 @@ void usb_device_logitech_g27::transfer_dfex(u32 buf_size, u8* buf, UsbTransfer* 
 	data.const2 = 0x7f;
 	data.brake = 0xff - sdl_to_logitech_g27_pedal(m_joysticks, m_mapping.brake);
 	data.throttle = 0xff - sdl_to_logitech_g27_pedal(m_joysticks, m_mapping.throttle);
-	std::memcpy(buf, &data, sizeof(data));
+	write_to_ptr(buf, data);
 }
 
-void usb_device_logitech_g27::transfer_dfp(u32 buf_size, u8* buf, UsbTransfer* transfer) const
+void usb_device_logitech_g27::transfer_dfp(std::span<u8> buf, UsbTransfer* transfer) const
 {
 	DFP_data data{};
-	ensure(buf_size >= sizeof(data));
 	transfer->expected_count = sizeof(data);
 
 	const std::lock_guard lock(m_sdl_handles_mutex);
@@ -1063,13 +1061,12 @@ void usb_device_logitech_g27::transfer_dfp(u32 buf_size, u8* buf, UsbTransfer* t
 	data.powered = 1;
 	data.self_check_done = 1;
 	data.set1 = 1;
-	std::memcpy(buf, &data, sizeof(data));
+	write_to_ptr(buf, data);
 }
 
-void usb_device_logitech_g27::transfer_dfgt(u32 buf_size, u8* buf, UsbTransfer* transfer) const
+void usb_device_logitech_g27::transfer_dfgt(std::span<u8> buf, UsbTransfer* transfer) const
 {
 	DFGT_data data{};
-	ensure(buf_size >= sizeof(data));
 	transfer->expected_count = sizeof(data);
 
 	const std::lock_guard lock(m_sdl_handles_mutex);
@@ -1105,13 +1102,12 @@ void usb_device_logitech_g27::transfer_dfgt(u32 buf_size, u8* buf, UsbTransfer* 
 	data.steering = sdl_to_logitech_g27_steering(m_joysticks, m_mapping.steering);
 	data.throttle = sdl_to_logitech_g27_pedal(m_joysticks, m_mapping.throttle);
 	data.brake = sdl_to_logitech_g27_pedal(m_joysticks, m_mapping.brake);
-	std::memcpy(buf, &data, sizeof(data));
+	write_to_ptr(buf, data);
 }
 
-void usb_device_logitech_g27::transfer_g25(u32 buf_size, u8* buf, UsbTransfer* transfer) const
+void usb_device_logitech_g27::transfer_g25(std::span<u8> buf, UsbTransfer* transfer) const
 {
 	G25_data data{};
-	ensure(buf_size >= sizeof(data));
 	transfer->expected_count = sizeof(data);
 
 	const std::lock_guard lock(m_sdl_handles_mutex);
@@ -1153,13 +1149,12 @@ void usb_device_logitech_g27::transfer_g25(u32 buf_size, u8* buf, UsbTransfer* t
 	data.shifter_attached = 1;
 	data.set1 = 1;
 	data.shifter_pressed = data.gearR;
-	std::memcpy(buf, &data, sizeof(data));
+	write_to_ptr(buf, data);
 }
 
-void usb_device_logitech_g27::transfer_g27(u32 buf_size, u8* buf, UsbTransfer* transfer) const
+void usb_device_logitech_g27::transfer_g27(std::span<u8> buf, UsbTransfer* transfer) const
 {
 	G27_data data{};
-	ensure(buf_size >= sizeof(data));
 	transfer->expected_count = sizeof(data);
 
 	const std::lock_guard lock(m_sdl_handles_mutex);
@@ -1207,10 +1202,10 @@ void usb_device_logitech_g27::transfer_g27(u32 buf_size, u8* buf, UsbTransfer* t
 	data.set1 = 1;
 	data.shifter_pressed = shifter_r;
 	data.range = (m_wheel_range > 360);
-	std::memcpy(buf, &data, sizeof(data));
+	write_to_ptr(buf, data);
 }
 
-void usb_device_logitech_g27::interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer)
+void usb_device_logitech_g27::interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer)
 {
 	transfer->fake = true;
 	transfer->expected_result = HC_CC_NOERR;
@@ -1219,25 +1214,25 @@ void usb_device_logitech_g27::interrupt_transfer(u32 buf_size, u8* buf, u32 endp
 
 	if (endpoint & (1 << 7))
 	{
-		memset(buf, 0, buf_size);
+		std::memset(buf.data(), 0, buf.size());
 		sdl_instance::get_instance().pump_events();
 
 		switch (m_personality)
 		{
 		case logitech_personality::driving_force_ex:
-			transfer_dfex(buf_size, buf, transfer);
+			transfer_dfex(buf, transfer);
 			break;
 		case logitech_personality::driving_force_pro:
-			transfer_dfp(buf_size, buf, transfer);
+			transfer_dfp(buf, transfer);
 			break;
 		case logitech_personality::g25:
-			transfer_g25(buf_size, buf, transfer);
+			transfer_g25(buf, transfer);
 			break;
 		case logitech_personality::driving_force_gt:
-			transfer_dfgt(buf_size, buf, transfer);
+			transfer_dfgt(buf, transfer);
 			break;
 		case logitech_personality::g27:
-			transfer_g27(buf_size, buf, transfer);
+			transfer_g27(buf, transfer);
 			break;
 		case logitech_personality::invalid:
 			fmt::throw_exception("unreachable");
@@ -1250,15 +1245,15 @@ void usb_device_logitech_g27::interrupt_transfer(u32 buf_size, u8* buf, u32 endp
 	else
 	{
 		// Sending data to wheel
-		if (buf_size < 7)
+		if (buf.size() < 7)
 		{
-			logitech_g27_log.error("Unhandled wheel command with size %u != 16, %s", buf_size, fmt::buf_to_hexstring(buf, buf_size));
+			logitech_g27_log.error("Unhandled wheel command with size %u != 16, %s", buf.size(), fmt::buf_to_hexstring(buf.data(), buf.size()));
 			return;
 		}
 
-		transfer->expected_count = buf_size;
+		transfer->expected_count = static_cast<u32>(buf.size());
 
-		// logitech_g27_log.error("ep out : %s", fmt::buf_to_hexstring(buf, buf_size));
+		// logitech_g27_log.error("ep out : %s", fmt::buf_to_hexstring(buf.data(), buf.size()));
 
 		// TODO maybe force clipping from cfg
 
@@ -1275,7 +1270,7 @@ void usb_device_logitech_g27::interrupt_transfer(u32 buf_size, u8* buf, u32 endp
 				// Change device mode
 				u8 cmd = buf[1];
 				u8 arg = buf[2];
-				if (buf_size >= 11 && buf[8] == 0xf8) // we have 2 commands back to back
+				if (buf.size() >= 11 && buf[8] == 0xf8) // we have 2 commands back to back
 				{
 					cmd = buf[9];
 					arg = buf[10];
@@ -1300,7 +1295,7 @@ void usb_device_logitech_g27::interrupt_transfer(u32 buf_size, u8* buf, u32 endp
 				}
 
 				logitech_g27_log.success("Change device mode : buf=[%s], cmd=0x%x, arg=0x%x, lim=%d -> pers=%d(%s)",
-					fmt::buf_to_hexstring(buf, buf_size), cmd, arg, g_cfg_logitech_g27.compatibility_limit.get(),
+					fmt::buf_to_hexstring(buf.data(), buf.size()), cmd, arg, g_cfg_logitech_g27.compatibility_limit.get(),
 					static_cast<u8>(m_next_personality),
 					m_next_personality == logitech_personality::g27 ? "G27"
 					: m_next_personality == logitech_personality::driving_force_gt ? "Driving Force GT"

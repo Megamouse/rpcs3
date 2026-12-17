@@ -112,8 +112,8 @@ public:
 	usb_device_rb3_midi_drums(const std::array<u8, 7>& location, std::string_view device_name);
 	~usb_device_rb3_midi_drums();
 
-	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer) override;
-	void interrupt_transfer(u32 buf_size, u8* buf, u32 endpoint, UsbTransfer* transfer) override;
+	void control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer) override;
+	void interrupt_transfer(std::span<u8> buf, u32 endpoint, UsbTransfer* transfer) override;
 
 private:
 	usz response_pos{};
@@ -150,8 +150,8 @@ private:
 	std::unordered_map<midi::Id, midi::Note> m_id_to_note_mapping;
 
 	midi::Note id_to_note(midi::Id id);
-	rb3drums::KitState parse_midi_message(u8* msg, usz size);
+	rb3drums::KitState parse_midi_message(std::span<const u8> msg);
 	rb3drums::KitState parse_midi_note(u8 id, u8 velocity);
 	bool is_midi_cc(u8 id, u8 value);
-	void write_state(u8* buf, const rb3drums::KitState&);
+	void write_state(std::span<u8> buf, const rb3drums::KitState&);
 };

@@ -1578,7 +1578,7 @@ error_code sys_usbd_transfer_data(ppu_thread& ppu, u32 handle, u32 id_pipe, vm::
 		default: break;
 		}
 
-		pipe.device->control_transfer(request->bmRequestType, request->bRequest, request->wValue, request->wIndex, request->wLength, buf_size, buf.get_ptr(), &transfer);
+		pipe.device->control_transfer(request->bmRequestType, request->bRequest, request->wValue, request->wIndex, request->wLength, std::span(buf.get_ptr(), buf_size), &transfer);
 	}
 	else
 	{
@@ -1586,7 +1586,7 @@ error_code sys_usbd_transfer_data(ppu_thread& ppu, u32 handle, u32 id_pipe, vm::
 		if (!(pipe.endpoint & 0x80))
 			sys_usbd.trace("Write Int(s: %d):\n%s", buf_size, fmt::buf_to_hexstring(buf.get_ptr(), buf_size));
 
-		pipe.device->interrupt_transfer(buf_size, buf.get_ptr(), pipe.endpoint, &transfer);
+		pipe.device->interrupt_transfer(std::span(buf.get_ptr(), buf_size), pipe.endpoint, &transfer);
 	}
 
 	if (transfer.fake)
@@ -1689,7 +1689,7 @@ error_code sys_usbd_get_device_location(ppu_thread& ppu, u32 handle, u32 device_
 	if (!usbh.is_init || !usbh.handled_devices.count(device_handle))
 		return CELL_EINVAL;
 
-	usbh.handled_devices[device_handle].second->get_location(location.get_ptr());
+	usbh.handled_devices[device_handle].second->get_location(std::span(location.get_ptr(), 7));
 
 	return CELL_OK;
 }

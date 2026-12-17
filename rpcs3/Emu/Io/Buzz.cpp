@@ -103,10 +103,10 @@ u16 usb_device_buzz::get_num_emu_devices()
 	return static_cast<u16>(g_cfg.io.buzz.get());
 }
 
-void usb_device_buzz::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, u32 buf_size, u8* buf, UsbTransfer* transfer)
+void usb_device_buzz::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue, u16 wIndex, u16 wLength, std::span<u8> buf, UsbTransfer* transfer)
 {
 	transfer->fake            = true;
-	transfer->expected_count  = buf_size;
+	transfer->expected_count  = ::narrow<u32>(buf.size());
 	transfer->expected_result = HC_CC_NOERR;
 	// Control transfers are nearly instant
 	transfer->expected_time   = get_timestamp() + 100;
@@ -117,7 +117,7 @@ void usb_device_buzz::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue
 		switch (bRequest)
 		{
 		case 0x09: // SET_REPORT
-			ensure(buf_size > 4);
+			ensure(buf.size() > 4);
 			buzz_log.trace("Leds: %s/%s/%s/%s",
 				buf[1] == 0xff ? "ON" : "OFF",
 				buf[2] == 0xff ? "ON" : "OFF",
@@ -131,17 +131,17 @@ void usb_device_buzz::control_transfer(u8 bmRequestType, u8 bRequest, u16 wValue
 		}
 		break;
 	default:
-		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf_size, buf, transfer);
+		usb_device_emulated::control_transfer(bmRequestType, bRequest, wValue, wIndex, wLength, buf, transfer);
 		break;
 	}
 }
 
 extern bool is_input_allowed();
 
-void usb_device_buzz::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/, UsbTransfer* transfer)
+void usb_device_buzz::interrupt_transfer(std::span<u8> buf, u32 /*endpoint*/, UsbTransfer* transfer)
 {
 	const u8 max_index = 2 + (4 + 5 * m_last_controller) / 8;
-	ensure(buf_size > max_index);
+	ensure(buf.size() > max_index);
 
 	transfer->fake            = true;
 	transfer->expected_count  = 5;
@@ -149,7 +149,7 @@ void usb_device_buzz::interrupt_transfer(u32 buf_size, u8* buf, u32 /*endpoint*/
 	// Interrupt transfers are slow (6ms, TODO accurate measurement)
 	transfer->expected_time = get_timestamp() + 6000;
 
-	memset(buf, 0, buf_size);
+	std::memset(buf.data(), 0, buf.size());
 
 	// https://gist.github.com/Lewiscowles1986/eef220dac6f0549e4702393a7b9351f6
 	buf[0] = 0x7f;
