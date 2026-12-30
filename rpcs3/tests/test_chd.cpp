@@ -134,7 +134,7 @@ TEST_F(iso_test, ChdBoundariesAndMountedLifetime)
 	}
 }
 
-TEST_F(iso_test, ChdReusesHunkAndInvalidatesItOnFailure)
+TEST_F(iso_test, ChdCachesHunksAndInvalidatesOnFailure)
 {
 	const auto chd_path = (m_directory / "cache.chd").string();
 	save(chd_path, wrap_chd(m_image, 4096));
@@ -156,16 +156,28 @@ TEST_F(iso_test, ChdReusesHunkAndInvalidatesItOnFailure)
 	{
 		return b == 0x5a;
 	}));
-	fail = false;
+	// The hunk decoded before the failure is still cached, the failed one is not.
+	const auto failed_reads = reads;
 	ASSERT_EQ(decoded.read_at(0, data.data(), data.size()), data.size());
-	EXPECT_GT(reads, first_reads + 1);
+	EXPECT_EQ(reads, failed_reads);
 	EXPECT_TRUE(std::equal(data.begin(), data.end(), m_image.begin()));
+	fail = false;
+	ASSERT_EQ(decoded.read_at(4096, data.data(), data.size()), data.size());
+	EXPECT_GT(reads, failed_reads);
+	EXPECT_TRUE(std::equal(data.begin(), data.end(), m_image.begin() + 4096));
+	// Alternating between hunks does not decode them again.
+	const auto cached_reads = reads;
+	for (u32 i = 0; i < 4; i++)
+	{
+		ASSERT_EQ(decoded.read_at((i % 2) * 4096, data.data(), data.size()), data.size());
+	}
+	EXPECT_EQ(reads, cached_reads);
 	fail = true;
 	std::array<u8, 8192> crossing;
 	crossing.fill(0x5a);
-	EXPECT_EQ(decoded.read_at(0, crossing.data(), crossing.size()), 0);
+	EXPECT_EQ(decoded.read_at(4096, crossing.data(), crossing.size()), 0);
 	EXPECT_EQ(fs::g_tls_error, fs::error::unknown);
-	EXPECT_TRUE(std::equal(crossing.begin(), crossing.begin() + 4096, m_image.begin()));
+	EXPECT_TRUE(std::equal(crossing.begin(), crossing.begin() + 4096, m_image.begin() + 4096));
 	EXPECT_TRUE(std::all_of(crossing.begin() + 4096, crossing.end(), [](u8 b)
 	{
 		return b == 0x5a;
@@ -243,6 +255,45 @@ TEST_F(iso_test, ChdRejectsUnsupportedHeadersAndEncryption)
 	char byte = 0;
 	EXPECT_EQ(member.read(&byte, 1), 1);
 	EXPECT_EQ(byte, 'a');
+}
+
+TEST_F(iso_test, ChdReportsEncryptedContent)
+{
+	auto record = [&](usz offset, std::string_view name, u8 sector, u32 size, u8 flags)
+	{
+		m_image[offset] = static_cast<u8>(33 + name.size() + (name.size() % 2 == 0));
+		m_image[offset + 2] = m_image[offset + 9] = sector;
+		for (u32 i = 0; i < 4; i++)
+		{
+			m_image[offset + 10 + i] = m_image[offset + 17 - i] = static_cast<u8>(size >> (i * 8));
+		}
+		m_image[offset + 18] = 126;
+		m_image[offset + 19] = 9;
+		m_image[offset + 20] = 4;
+		m_image[offset + 25] = flags;
+		m_image[offset + 32] = static_cast<u8>(name.size());
+		std::copy(name.begin(), name.end(), m_image.begin() + offset + 33);
+	};
+	record(18 * ISO_SECTOR_SIZE + 2 * 34, "PS3_GAME", 19, ISO_SECTOR_SIZE, 2); // Replaces TEST.BIN
+	record(19 * ISO_SECTOR_SIZE, "USRDIR", 21, ISO_SECTOR_SIZE, 2);
+	record(21 * ISO_SECTOR_SIZE, "EBOOT.BIN;1", 22, 16, 0);
+	// Two unencrypted regions around an encrypted one holding the executable.
+	m_image[3] = 2;
+	m_image[15] = 21;
+	m_image[19] = 23;
+	m_image[23] = 23;
+
+	const auto chd_path = (m_directory / "content.chd").string();
+	for (bool encrypted : {false, true})
+	{
+		SCOPED_TRACE(encrypted);
+		std::memcpy(m_image.data() + 22 * ISO_SECTOR_SIZE, encrypted ? "xyz" : "SCE", 3);
+		save(chd_path, wrap_chd(m_image, 4096));
+		iso_archive archive(chd_path);
+		ASSERT_TRUE(archive.is_valid());
+		ASSERT_TRUE(archive.is_file("PS3_GAME/USRDIR/EBOOT.BIN"));
+		EXPECT_EQ(archive.get_key_status(), encrypted ? iso_key_status::UNSUPPORTED : iso_key_status::OK);
+	}
 }
 
 TEST_F(iso_test, ChdRejectsInvalidInnerIso)

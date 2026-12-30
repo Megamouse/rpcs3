@@ -11,16 +11,18 @@
 
 bool is_iso_file(const std::string& path, u64* size = nullptr, bool* is_raw_device = nullptr);
 
-void load_iso(const std::string& path);
+// Returns false, with nothing left mounted, when the image does not hold a readable file system
+bool load_iso(const std::string& path);
 void unload_iso();
 
 // Why the image currently loaded cannot be read back. Either failure turns every read into garbage, so both are
 // worth reporting to the user on their own instead of letting the boot fail later on for an unrelated reason
 enum class iso_key_status
 {
-	OK,      // Either the image needs no key at all, or the one it is read back with does decrypt it
-	MISSING, // The image is encrypted and no key was found for it
-	INVALID  // A key file was found for the image, but it does not decrypt it: it belongs to another disc
+	OK,         // Either the image needs no key at all, or the one it is read back with does decrypt it
+	MISSING,    // The image is encrypted and no key was found for it
+	INVALID,    // A key file was found for the image, but it does not decrypt it: it belongs to another disc
+	UNSUPPORTED // The image is an encrypted CHD: only the ones holding decrypted data can be read back
 };
 
 iso_key_status get_iso_key_status();
@@ -145,7 +147,7 @@ struct iso_fs_node
 class iso_file : public fs::file_base
 {
 protected:
-	// Shared backing is accessed only through positional reads. Member cursors are local.
+	// The backing may be shared: it is accessed only through positional reads. Member cursors are local.
 	std::shared_ptr<fs::file> m_file;
 	iso_fs_metadata m_meta;
 	bool m_raw_device = false;
@@ -233,7 +235,7 @@ public:
 	bool set_disc_key(const std::array<u8, 16>& disc_key);
 
 	bool is_raw_device() const { return m_raw_device; }
-	std::shared_ptr<fs::file> source() const { return m_source; }
+	bool is_chd() const { return m_is_chd; }
 	const std::string& path() const { return m_path; }
 	const iso_fs_node& root() const { return m_root; }
 	iso_key_status get_key_status() { return m_dec ? m_dec->get_key_status(*this) : iso_key_status::OK; }
@@ -246,6 +248,10 @@ public:
 	std::unique_ptr<fs::file_base> get_iso_file(bs_t<fs::open_mode> mode, const iso_fs_node& node);
 	std::unique_ptr<fs::file_base> open(const std::string& path);
 	psf::registry open_psf(const std::string& path);
+
+	// Returns the source to read a file of the image through. Each call opens a handle of its own, so that files read
+	// at the same time do not hold each other back, except for a CHD: its decoder is shared, along with its cache
+	std::shared_ptr<fs::file> open_source() const;
 
 	friend class iso_file;
 	friend class iso_file_decryption;
@@ -269,6 +275,7 @@ public:
 	~iso_device() override = default;
 
 	const std::string& get_loaded_iso() const { return m_path; }
+	bool is_valid() const { return m_archive.is_valid(); }
 	iso_key_status get_key_status() { return m_archive.get_key_status(); }
 
 	bool stat(const std::string& path, fs::stat_t& info) override;

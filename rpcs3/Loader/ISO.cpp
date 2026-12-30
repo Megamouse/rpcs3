@@ -275,7 +275,7 @@ static iso_type_status read_magic_blocks(iso_archive& archive, std::vector<iso_m
 
 	// One handle serves every block: it is pointed at each of the files in turn, which costs nothing but the
 	// metadata of the node, while building a file object per node would open the image again for each of them
-	iso_file iso_file(archive.source(), archive.is_raw_device(), {});
+	iso_file iso_file(archive.open_source(), archive.is_raw_device(), {});
 
 	if (!iso_file)
 	{
@@ -594,6 +594,19 @@ bool iso_file_decryption::init(const std::string& path, iso_archive* archive)
 		m_region_info[i].region_last_addr = (static_cast<u64>(read_from_ptr<be_t<u32>>(sec0_sec1, 12 + (i * 4))) - modulo_2) * ISO_SECTOR_SIZE + ISO_SECTOR_SIZE - 1ULL;
 	}
 
+	if (archive && archive->is_chd())
+	{
+		// A CHD is only supported when it holds decrypted data, so no key is ever looked up for it. The region
+		// information stored above is what lets "get_key_status()" recognize one that is still encrypted
+		if (std::memcmp(&sec0_sec1[0xF70], "Encrypted 3K BLD", 16) == 0)
+		{
+			iso_log.error("init: Encrypted CHD is unsupported: '%s'", path);
+			return false;
+		}
+
+		return true;
+	}
+
 	//
 	// Check for Redump type
 	//
@@ -788,6 +801,15 @@ iso_key_status iso_file_decryption::get_key_status(iso_archive& archive)
 	if (m_enc_type == iso_encryption_type::NONE && m_region_info.size() > 1 &&
 		read_magic_blocks(archive, blocks) == iso_type_status::REDUMP_ISO && is_any_block_encrypted(blocks))
 	{
+		if (archive.is_chd())
+		{
+			m_key_status = iso_key_status::UNSUPPORTED;
+
+			iso_log.error("get_key_status: The CHD holds encrypted data, which is unsupported: '%s'", archive.path());
+
+			return *m_key_status;
+		}
+
 		m_key_status = iso_key_status::MISSING;
 
 		iso_log.error("get_key_status: The image is encrypted and no matching decryption key was found: '%s'", archive.path());
@@ -1390,25 +1412,37 @@ iso_archive::iso_archive(const std::string& path)
 	// Only when the archive object is fully set, we can finally initialize the decryption object needing the archive object
 	m_dec = std::make_shared<iso_file_decryption>();
 
-	if (m_is_chd)
-	{
-		// CHDs expose decrypted bytes. Never activate decryption from a sidecar key.
-		std::array<char, 16> watermark{};
-		if (m_source->read_at(0xF70, watermark.data(), watermark.size()) != watermark.size()
-			|| std::memcmp(watermark.data(), "Encrypted 3K BLD", 16) == 0)
-		{
-			iso_log.error("iso_archive: Encrypted or unreadable CHD is unsupported: '%s'", path);
-			invalidate();
-		}
-		return;
-	}
-
 	if (!m_dec->init(m_path, this))
 	{
 		iso_log.error("iso_archive: Corrupt ISO file '%s': Decryption failed", path);
 		invalidate();
 		return;
 	}
+
+	if (m_raw_device)
+	{
+		// Do not hold the drive for as long as the disc is mounted: it is opened again whenever a file is
+		m_source.reset();
+	}
+}
+
+std::shared_ptr<fs::file> iso_archive::open_source() const
+{
+	// The source of a raw device is only held while the archive is being set up
+	if (m_is_chd || (m_raw_device && m_source))
+	{
+		return m_source;
+	}
+
+	auto file = std::make_shared<fs::file>(m_path);
+
+	// The path may not lead to the parsed image anymore (e.g. it was renamed or replaced): stick to the original one then
+	if (m_source && (!*file || !m_source->get_id().is_mirror_of(file->get_id())))
+	{
+		return m_source;
+	}
+
+	return file;
 }
 
 bool iso_archive::set_disc_key(const std::array<u8, 16>& disc_key)
@@ -1535,12 +1569,20 @@ std::unique_ptr<fs::file_base> iso_archive::get_iso_file(bs_t<fs::open_mode> mod
 		return nullptr;
 	}
 
-	if (m_dec->get_enc_type() == iso_encryption_type::NONE)
+	auto source = open_source();
+
+	if (!source || !*source)
 	{
-		return std::make_unique<iso_file>(m_source, m_raw_device, node.metadata);
+		iso_log.error("get_iso_file: Failed to open file: '%s'", m_path);
+		return nullptr;
 	}
 
-	return std::make_unique<iso_file_encrypted>(m_source, m_raw_device, node.metadata, m_dec);
+	if (m_dec->get_enc_type() == iso_encryption_type::NONE)
+	{
+		return std::make_unique<iso_file>(std::move(source), m_raw_device, node.metadata);
+	}
+
+	return std::make_unique<iso_file_encrypted>(std::move(source), m_raw_device, node.metadata, m_dec);
 }
 
 std::unique_ptr<fs::file_base> iso_archive::open(const std::string& path)
@@ -2016,17 +2058,25 @@ std::unique_ptr<fs::dir_base> iso_device::open_dir(const std::string& path)
 // Set while an image is loaded, so that a boot failing over its decryption key can be told apart
 static atomic_t<iso_key_status> s_iso_key_status = iso_key_status::OK;
 
-void load_iso(const std::string& path)
+bool load_iso(const std::string& path)
 {
 	sys_log.notice("Loading ISO '%s'", path);
 
 	stx::shared_ptr<iso_device> device = stx::make_shared<iso_device>(path);
+
+	if (!device->is_valid())
+	{
+		sys_log.error("Failed to load ISO '%s'", path);
+		unload_iso();
+		return false;
+	}
 
 	s_iso_key_status = device->get_key_status();
 
 	fs::set_virtual_device("iso_overlay_fs_dev", std::move(device));
 
 	vfs::mount("/dev_bdvd/"sv, iso_device::virtual_device_name + "/");
+	return true;
 }
 
 void unload_iso()

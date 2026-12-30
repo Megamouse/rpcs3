@@ -653,6 +653,7 @@ void game_list_context_menu::show_single_selection_context_menu(const game_info&
 				check_iso_integrity->setEnabled(false);
 				if (chd_image)
 				{
+					setToolTipsVisible(true); // Hidden by default in menus
 					check_iso_integrity->setToolTip(tr("Redump verification requires an uncompressed disc dump."));
 				}
 			}

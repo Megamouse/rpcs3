@@ -1159,6 +1159,13 @@ static game_boot_result check_disc_key(const std::string& path)
 
 	unload_iso();
 
+	if (key_status == iso_key_status::UNSUPPORTED)
+	{
+		sys_log.error("The CHD '%s' holds encrypted data: only decrypted disc images can be used as CHD", path);
+
+		return game_boot_result::unsupported_disc_type;
+	}
+
 	if (key_status == iso_key_status::INVALID)
 	{
 		sys_log.error("The key file found for the disc image '%s' does not decrypt it: it belongs to another disc", path);
@@ -1473,7 +1480,10 @@ game_boot_result Emulator::Load(const std::string& title_id, bool is_disc_patch,
 			{
 				sys_log.notice("Savestate: Loading iso archive");
 
-				load_iso(disc_info);
+				if (!load_iso(disc_info))
+				{
+					return game_boot_result::invalid_file_or_folder;
+				}
 
 				if (const game_boot_result result = check_disc_key(disc_info); is_error(result))
 				{
@@ -1658,7 +1668,10 @@ game_boot_result Emulator::Load(const std::string& title_id, bool is_disc_patch,
 		{
 			sys_log.notice("Loading iso archive '%s'", m_path);
 
-			load_iso(m_path);
+			if (!load_iso(m_path))
+			{
+				return game_boot_result::invalid_file_or_folder;
+			}
 
 			if (const game_boot_result result = check_disc_key(m_path); is_error(result))
 			{
@@ -2141,7 +2154,10 @@ game_boot_result Emulator::Load(const std::string& title_id, bool is_disc_patch,
 				{
 					sys_log.notice("Loading iso archive for patch ('%s')", game_path);
 
-					load_iso(game_path);
+					if (!load_iso(game_path))
+					{
+						return game_boot_result::invalid_file_or_folder;
+					}
 
 					if (const game_boot_result result = check_disc_key(game_path); is_error(result))
 					{

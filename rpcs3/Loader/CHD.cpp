@@ -18,9 +18,22 @@ namespace
 		const u64 m_physical_size;
 		u64 m_callback_pos = 0;
 		std::unique_ptr<chd_file, decltype(&chd_close)> m_chd{nullptr, &chd_close};
-		std::unique_ptr<u8[]> m_hunk;
 		u32 m_hunk_size = 0;
-		u32 m_cached_hunk = umax;
+
+		struct cached_hunk
+		{
+			std::unique_ptr<u8[]> data; // Allocated on first use
+			u32 index = umax;
+			u64 last_use = 0;
+		};
+
+		// Files read at the same time share this cache: with a single hunk they would evict each other on every read
+		static constexpr u64 c_cache_size = 32 * 1024 * 1024;
+		static constexpr u64 c_min_cached_hunks = 2;
+		static constexpr u64 c_max_cached_hunks = 64;
+
+		std::vector<cached_hunk> m_cache;
+		u64 m_cache_clock = 0;
 		std::mutex m_mutex;
 		u64 m_size = 0;
 		u64 m_pos = 0;
@@ -155,12 +168,7 @@ namespace
 			m_chd.reset(decoder);
 			m_size = header.logicalbytes;
 			m_hunk_size = header.hunkbytes;
-			m_hunk.reset(new (std::nothrow) u8[m_hunk_size]);
-			if (!m_hunk)
-			{
-				chd_log.error("Not enough memory for CHD hunk: '%s'", m_path);
-				return false;
-			}
+			m_cache.resize(std::clamp(c_cache_size / m_hunk_size, c_min_cached_hunks, c_max_cached_hunks));
 			return true;
 		}
 
@@ -190,6 +198,54 @@ namespace
 		}
 
 	private:
+		// Returns the decoded hunk, or nullptr on failure. Caller holds m_mutex for as long as the data is used.
+		const u8* get_hunk(u32 index)
+		{
+			cached_hunk* slot = &m_cache.front();
+
+			for (cached_hunk& hunk : m_cache)
+			{
+				if (hunk.index == index)
+				{
+					hunk.last_use = ++m_cache_clock;
+					return hunk.data.get();
+				}
+
+				// Least recently used one (never used ones come first)
+				if (hunk.last_use < slot->last_use)
+				{
+					slot = &hunk;
+				}
+			}
+
+			// A failed decode may overwrite the buffer: invalidate before trying.
+			slot->index = umax;
+			slot->last_use = 0;
+
+			if (!slot->data)
+			{
+				slot->data.reset(new (std::nothrow) u8[m_hunk_size]);
+
+				if (!slot->data)
+				{
+					chd_log.error("Not enough memory for CHD hunk: '%s'", m_path);
+					fs::g_tls_error = fs::error::unknown;
+					return nullptr;
+				}
+			}
+
+			if (const auto error = chd_read(m_chd.get(), index, slot->data.get()); error != CHDERR_NONE)
+			{
+				chd_log.error("CHD read failed '%s', hunk %u: %s", m_path, index, chd_error_string(error));
+				fs::g_tls_error = fs::error::unknown;
+				return nullptr;
+			}
+
+			slot->index = index;
+			slot->last_use = ++m_cache_clock;
+			return slot->data.get();
+		}
+
 		// Caller holds m_mutex across decoding, verification and copying.
 		u64 read_locked(u64 offset, void* buffer, u64 count)
 		{
@@ -202,23 +258,14 @@ namespace
 			while (copied < count)
 			{
 				const u64 current = offset + copied;
-				const u32 index = static_cast<u32>(current / m_hunk_size);
-				if (m_cached_hunk != index)
+				const u8* hunk = get_hunk(static_cast<u32>(current / m_hunk_size));
+				if (!hunk)
 				{
-					// A failed decode may overwrite the buffer: invalidate before trying.
-					m_cached_hunk = umax;
-					const auto error = chd_read(m_chd.get(), index, m_hunk.get());
-					if (error != CHDERR_NONE)
-					{
-						chd_log.error("CHD read failed '%s', hunk %u: %s", m_path, index, chd_error_string(error));
-						fs::g_tls_error = fs::error::unknown;
-						return 0;
-					}
-					m_cached_hunk = index;
+					return 0;
 				}
 				const u64 within = current % m_hunk_size;
 				const u64 bytes = std::min<u64>(count - copied, m_hunk_size - within);
-				std::memcpy(static_cast<u8*>(buffer) + copied, m_hunk.get() + within, bytes);
+				std::memcpy(static_cast<u8*>(buffer) + copied, hunk + within, bytes);
 				copied += bytes;
 			}
 			return copied;
